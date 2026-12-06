@@ -1,4 +1,3 @@
-version: "3.9"
 services:
   app:
     build: .
@@ -8,8 +7,6 @@ services:
     restart: unless-stopped
     depends_on:
       db:
-        condition: service_healthy
-      minio:
         condition: service_healthy
     healthcheck:
       # temurin-jammy has no wget/curl — probe the port with bash's /dev/tcp instead
@@ -23,21 +20,8 @@ services:
     ports:
       - "8025:8025"
     restart: unless-stopped
-  minio:
-    image: minio/minio
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
-    volumes:
-      - miniodata:/data
-    # Not published to the internet — the app reaches MinIO over the compose network.
-    # To reach the MinIO console locally, add:  ports: ["127.0.0.1:9001:9001"]
-    healthcheck:
-      test: ["CMD-SHELL", "mc ready local || exit 1"]
-      interval: 10s
-      retries: 5
-    restart: unless-stopped
+  # Object storage is AWS S3 in production (set S3_ENDPOINT blank, S3_PATH_STYLE=false and real keys in
+  # the environment). No MinIO service here; the app tolerates unreachable storage at boot.
   db:
     image: postgres:16-alpine
     env_file: .env
@@ -48,9 +32,5 @@ services:
       interval: 10s
       retries: 5
     restart: unless-stopped
-  # Audit/activity logs are persisted to the Postgres `audit_log` table (the source of truth) and
-  # surfaced to admins at /admin/logs — no external observability stack required. AuditService also
-  # emits a structured JSON log line to stdout for anyone who wants to ship it elsewhere.
 volumes:
   pgdata:
-  miniodata:
