@@ -13,18 +13,21 @@ import SignupPage from '@/pages/SignupPage'
 import CartPage from '@/pages/CartPage'
 import CheckoutPage from '@/pages/CheckoutPage'
 import GalleryPage from '@/pages/GalleryPage'
-import ProductsPage from '@/pages/ProductsPage'
-import ProductDetailPage from '@/pages/ProductDetailPage'
-import EventsPage from '@/pages/EventsPage'
-import EventDetailPage from '@/pages/EventDetailPage'
 import OrdersPage from '@/pages/OrdersPage'
 import OrderDetailPage from '@/pages/OrderDetailPage'
-import BranchesPage from '@/pages/BranchesPage'
 import SupportPage from '@/pages/SupportPage'
 import AccountPage from '@/pages/AccountPage'
 import LoyaltyTermsPage from '@/pages/LoyaltyTermsPage'
 import ForgotPasswordPage from '@/pages/ForgotPasswordPage'
 import ResetPasswordPage from '@/pages/ResetPasswordPage'
+import BooksPage from '@/pages/BooksPage'
+import BookDetailPage from '@/pages/BookDetailPage'
+import AskAnandPage from '@/pages/AskAnandPage'
+import FindStallPage from '@/pages/FindStallPage'
+import OurStoryPage from '@/pages/OurStoryPage'
+import IdeasPage from '@/pages/IdeasPage'
+import GetStartedPage from '@/pages/GetStartedPage'
+import BooksNearPage from '@/pages/BooksNearPage'
 import AdminMediaPage from '@/pages/admin/AdminMediaPage'
 import AdminSupportPage from '@/pages/admin/AdminSupportPage'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
@@ -40,6 +43,10 @@ import AdminReviewsPage from '@/pages/admin/AdminReviewsPage'
 import AdminFeedbackPage from '@/pages/admin/AdminFeedbackPage'
 import AdminAnalyticsPage from '@/pages/admin/AdminAnalyticsPage'
 import AdminLogsPage from '@/pages/admin/AdminLogsPage'
+import AdminBooksPage from '@/pages/admin/AdminBooksPage'
+import AdminRequestsPage from '@/pages/admin/AdminRequestsPage'
+import AdminSuggestionsPage from '@/pages/admin/AdminSuggestionsPage'
+import AdminShopSettingsPage from '@/pages/admin/AdminShopSettingsPage'
 import LoyaltyAdminLayout from '@/components/admin/LoyaltyAdminLayout'
 import LoyaltyOverviewPage from '@/pages/admin/loyalty/OverviewPage'
 import LoyaltyCustomersPage from '@/pages/admin/loyalty/CustomersPage'
@@ -55,10 +62,6 @@ import AdminLayout from '@/components/AdminLayout'
 
 const queryClient = new QueryClient()
 
-// Public and admin routes are injected here by the pipeline.
-// Public pages are wrapped in SiteLayout (Header + Footer from foundation).
-// Admin pages use their own AdminLayout — do not wrap them in SiteLayout.
-// /login and /signup are foundation auth routes (always present).
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -66,12 +69,9 @@ export default function App() {
       <AuthProvider>
         <BranchProvider>
         <CartProvider>
-          {/* Global toasts — mounted once at the app root. Failed API calls auto-toast via the
-              apiClient response interceptor; wrap mutations in withToast() for success feedback. */}
           <Toaster richColors position="bottom-left" />
           <BrowserRouter>
             <Routes>
-              {/* Public routes rendered inside SiteLayout shell */}
               <Route
                 element={
                   <SiteLayout config={siteConfig}>
@@ -85,11 +85,14 @@ export default function App() {
                 <Route path="/forgot-password" element={<ForgotPasswordPage />} />
                 <Route path="/reset-password" element={<ResetPasswordPage />} />
                 <Route path="/cart" element={<CartPage />} />
-                <Route path="/products" element={<ProductsPage />} />
-                <Route path="/products/:slug" element={<ProductDetailPage />} />
-                <Route path="/events" element={<EventsPage />} />
-                <Route path="/events/:slug" element={<EventDetailPage />} />
-                <Route path="/branches" element={<BranchesPage />} />
+                <Route path="/books" element={<BooksPage />} />
+                <Route path="/books/:slug" element={<BookDetailPage />} />
+                <Route path="/books-near/:area" element={<BooksNearPage />} />
+                <Route path="/ask-anand" element={<AskAnandPage />} />
+                <Route path="/find-the-stall" element={<FindStallPage />} />
+                <Route path="/our-story" element={<OurStoryPage />} />
+                <Route path="/ideas" element={<IdeasPage />} />
+                <Route path="/get-started" element={<GetStartedPage />} />
                 <Route path="/gallery" element={<GalleryPage />} />
                 <Route path="/loyalty-terms" element={<LoyaltyTermsPage />} />
                 <Route path="/support" element={<RequireAuth><SupportPage /></RequireAuth>} />
@@ -100,22 +103,21 @@ export default function App() {
                 <Route path="*" element={<HomePage />} />
               </Route>
 
-              {/* Admin area — own AdminLayout, NOT wrapped in SiteLayout. The shell admits STAFF
-                  (RequireBoardAccess) so they can reach the order board; every other page is
-                  independently RequireAdmin-gated (STAFF is bounced to /admin/orders). */}
               <Route
                 path="/admin"
                 element={<RequireBoardAccess><AdminLayout /></RequireBoardAccess>}
               >
                 <Route index element={<Navigate to="orders" replace />} />
-                {/* The order board replaces the old /admin/orders grid; STAFF + ADMIN. */}
                 <Route path="orders" element={<OrderBoardPage />} />
-                {/* Flat cross-sprint order archive (ADMIN-only record view). */}
                 <Route path="order-archive" element={<RequireAdmin><AdminOrdersArchivePage /></RequireAdmin>} />
                 <Route path="media" element={<RequireAdmin><AdminMediaPage /></RequireAdmin>} />
                 <Route path="support" element={<RequireAdmin><AdminSupportPage /></RequireAdmin>} />
                 <Route path="users" element={<RequireAdmin><AdminUsersPage /></RequireAdmin>} />
                 <Route path="products" element={<RequireAdmin><AdminProductsPage /></RequireAdmin>} />
+                <Route path="books" element={<RequireAdmin><AdminBooksPage /></RequireAdmin>} />
+                <Route path="requests" element={<RequireAdmin><AdminRequestsPage /></RequireAdmin>} />
+                <Route path="suggestions" element={<RequireAdmin><AdminSuggestionsPage /></RequireAdmin>} />
+                <Route path="shop-settings" element={<RequireAdmin><AdminShopSettingsPage /></RequireAdmin>} />
                 <Route path="events" element={<RequireAdmin><AdminEventsPage /></RequireAdmin>} />
                 <Route path="recommendations" element={<RequireAdmin><AdminRecommendationsPage /></RequireAdmin>} />
                 <Route path="workflow" element={<RequireAdmin><AdminWorkflowPage /></RequireAdmin>} />
@@ -123,7 +125,6 @@ export default function App() {
                 <Route path="branches" element={<RequireAdmin><AdminBranchesPage /></RequireAdmin>} />
                 <Route path="reviews" element={<RequireAdmin><AdminReviewsPage /></RequireAdmin>} />
                 <Route path="feedback" element={<RequireAdmin><AdminFeedbackPage /></RequireAdmin>} />
-                {/* Discount & Loyalty section — tabbed sub-pages under one admin nav entry. */}
                 <Route path="loyalty" element={<RequireAdmin><LoyaltyAdminLayout /></RequireAdmin>}>
                   <Route index element={<LoyaltyOverviewPage />} />
                   <Route path="customers" element={<LoyaltyCustomersPage />} />

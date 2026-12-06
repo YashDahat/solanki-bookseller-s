@@ -1,77 +1,88 @@
+/* design: concept=wa-toji stab binding x bahi-khata red ledger; palette=washi #FBF7EE + oxblood #5C1D24 + evergreen #1B4332 + vermilion hanko #B8321F + brass thread; display=Yuji Boku; body=Literata (+Tiro Devanagari Marathi); hero=split ledger spread with stitched spine; signature-motion=binding thread stitches in, then shelf stamp presses */
+@import url('https://fonts.googleapis.com/css2?family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..600&family=Tiro+Devanagari+Marathi&family=Yuji+Boku&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
-    /* ── Layout tokens (one system for every screen, 6" phone → 50" TV) ──
-       Change these, not per-page max-w/px classes. */
-    --page-gutter: clamp(1rem, 4vw, 4rem);      /* left/right breathing room */
-    --page-max: 105rem;                         /* widest content line (1680px at 16px) */
-    --page-narrow: 64rem;                       /* task flows: cart, checkout, orders, account */
-    --page-text: 46rem;                         /* long reading: terms, policies */
-    --page-form: 28rem;                         /* single small form: login, signup, reset */
-    --page-y: clamp(1.5rem, 4vw, 3.5rem);       /* top/bottom padding of a page */
-    --section-y: clamp(2.5rem, 7vw, 6rem);      /* space between big home-page sections */
-    --background: 0 0% 100%;
-    --foreground: 222.2 47.4% 11.2%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 47.4% 11.2%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 47.4% 11.2%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 100% 50%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 215 20.2% 65.1%;
-    --radius: 0.5rem;
+    /* ── Layout tokens (shared page frame, phone → TV) ── */
+    --page-gutter: clamp(1rem, 4vw, 4rem);
+    --page-max: 105rem;
+    --page-narrow: 64rem;
+    --page-text: 46rem;
+    --page-form: 28rem;
+    --page-y: clamp(1.5rem, 4vw, 3.5rem);
+    --section-y: clamp(2.5rem, 7vw, 6rem);
+    /* ── Palette: washi, sumi, oxblood ledger cloth, evergreen, vermilion hanko, brass thread ── */
+    --background: 42 62% 96%;
+    --foreground: 345 6% 13%;
+    --card: 42 55% 98%;
+    --card-foreground: 345 6% 13%;
+    --popover: 42 55% 98%;
+    --popover-foreground: 345 6% 13%;
+    --primary: 353 52% 24%;
+    --primary-foreground: 42 62% 96%;
+    --secondary: 39 47% 90%;
+    --secondary-foreground: 353 52% 20%;
+    --muted: 39 47% 90%;
+    --muted-foreground: 26 8% 34%;
+    --accent: 39 47% 86%;
+    --accent-foreground: 353 52% 20%;
+    --destructive: 7 71% 42%;
+    --destructive-foreground: 42 62% 96%;
+    --border: 38 25% 78%;
+    --input: 38 25% 70%;
+    --ring: 7 71% 42%;
+    --radius: 0.375rem;
+    --evergreen: 155 43% 18%;
+    --vermilion: 7 71% 42%;
+    --brass: 44 66% 46%;
   }
   .dark {
-    --background: 224 71% 4%;
-    --foreground: 213 31% 91%;
-    --card: 224 71% 4%;
-    --card-foreground: 213 31% 91%;
-    --popover: 224 71% 4%;
-    --popover-foreground: 215 20.2% 65.1%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 1.2%;
-    --secondary: 222.2 47.4% 11.2%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 223 47% 11%;
-    --muted-foreground: 215.4 16.3% 56.9%;
-    --accent: 216 34% 17%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 63% 31%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 216 34% 17%;
-    --input: 216 34% 17%;
-    --ring: 216 34% 17%;
+    --background: 355 30% 8%;
+    --foreground: 42 40% 92%;
+    --card: 355 28% 11%;
+    --card-foreground: 42 40% 92%;
+    --popover: 355 28% 11%;
+    --popover-foreground: 42 40% 92%;
+    --primary: 42 50% 86%;
+    --primary-foreground: 353 52% 16%;
+    --secondary: 355 22% 16%;
+    --secondary-foreground: 42 40% 92%;
+    --muted: 355 22% 16%;
+    --muted-foreground: 40 18% 70%;
+    --accent: 355 22% 20%;
+    --accent-foreground: 42 40% 92%;
+    --destructive: 7 71% 52%;
+    --destructive-foreground: 42 62% 96%;
+    --border: 355 18% 24%;
+    --input: 355 18% 28%;
+    --ring: 7 71% 52%;
+    --evergreen: 155 43% 30%;
   }
 }
 
 @layer base {
   * { @apply border-border; }
-  body { @apply bg-background text-foreground; margin: 0; }
+  body {
+    @apply bg-background text-foreground;
+    margin: 0;
+    font-family: 'Literata', Georgia, 'Times New Roman', serif;
+    font-size: 1.0625rem;
+    line-height: 1.6;
+  }
+  :focus-visible { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }
+  a, button, [role='button'], input, select, textarea { min-height: 0; }
+  img { max-width: 100%; }
 }
 
-/* Large screens and TVs: scale the whole rem-based UI up gently so a 50" screen reads like a
-   laptop at distance (16px up to 1600px wide, then up to 20px). Phones stay at 16px. */
 @layer base {
   @media (min-width: 1600px) {
     html { font-size: clamp(16px, calc(0.25vw + 12px), 20px); }
   }
 }
 
-/* Shared page frame. Header, footer and every page use the same gutters and max width so edges
-   line up on every screen. Use these instead of ad-hoc `mx-auto max-w-* px-4 py-*`. */
 @layer components {
   .site-container {
     width: 100%;
@@ -84,4 +95,56 @@
   .page--text { max-width: calc(var(--page-text) + 2 * var(--page-gutter)); }
   .page--form { max-width: calc(var(--page-form) + 2 * var(--page-gutter)); }
   .section { padding-block: var(--section-y); }
+
+  .font-display { font-family: 'Yuji Boku', 'Literata', serif; font-weight: 400; line-height: 1.1; letter-spacing: 0.01em; }
+  .font-deva { font-family: 'Tiro Devanagari Marathi', 'Literata', serif; }
+  .h-hero { font-size: clamp(2.5rem, 6vw, 5.5rem); }
+  .h-section { font-size: clamp(1.75rem, 3.4vw, 3rem); }
+
+  /* ledger rule + devanagari numeral section header */
+  .ledger-rule { border-top: 1px solid hsl(var(--foreground) / 0.55); position: relative; }
+  .ledger-rule::after { content: ''; position: absolute; left: 0; top: -1px; width: 3rem; border-top: 3px solid hsl(var(--vermilion)); }
+  .ledger-cloth { background-color: hsl(var(--primary)); color: hsl(var(--primary-foreground));
+    background-image: repeating-linear-gradient(0deg, rgba(255,255,255,0.035) 0 1px, transparent 1px 5px), repeating-linear-gradient(90deg, rgba(0,0,0,0.05) 0 1px, transparent 1px 5px); }
+  .paper-card { background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 2px; box-shadow: 0 1px 0 hsl(var(--border)), 3px 3px 0 hsl(var(--secondary)); }
+  .btn-whatsapp { background: hsl(155 43% 18%); color: #fbf7ee; }
+  .btn-whatsapp:hover { background: hsl(155 43% 14%); }
+
+  /* hanko stamp */
+  .hanko { display: inline-flex; align-items: center; justify-content: center; text-align: center; border-radius: 999px; border: 2px solid currentColor; padding: 0.2rem 0.7rem; font-size: 0.78rem; line-height: 1.15; font-weight: 600; letter-spacing: 0.02em; transform: rotate(-3deg); }
+  .hanko--shelf { color: hsl(155 43% 22%); background: hsl(155 30% 92%); }
+  .hanko--source { color: hsl(40 70% 24%); background: hsl(44 70% 90%); }
+  .hanko--out { color: hsl(26 8% 34%); background: hsl(39 30% 88%); border-style: dashed; }
+  .hanko--done { color: hsl(var(--vermilion)); background: hsl(7 60% 96%); }
+  .dark .hanko--shelf { color: hsl(155 40% 78%); background: hsl(155 30% 14%); }
+  .dark .hanko--source { color: hsl(44 70% 76%); background: hsl(40 40% 14%); }
+  .dark .hanko--out { color: hsl(40 18% 74%); background: hsl(355 18% 16%); }
+  .dark .hanko--done { color: hsl(7 80% 72%); background: hsl(7 30% 14%); }
+
+  /* stitched spine (hero) */
+  .spine { display: flex; flex-direction: column; justify-content: space-around; align-items: center; }
+  .spine i { display: block; width: 0.22rem; height: 2.4rem; border-radius: 2px; background: hsl(var(--brass)); }
+  .spine-h { display: none; }
+
+  /* ── Motion: only when the visitor allows it; content is visible by default ── */
+  .motion-ok .reveal:not(.is-in) { opacity: 0; transform: translateY(12px); }
+  .motion-ok .reveal { transition: opacity 400ms ease, transform 400ms ease; transition-delay: var(--d, 0ms); }
+  .motion-ok .rule-reveal.ledger-rule:not(.is-in)::before { transform: scaleX(0); }
+  .motion-ok .spine i { transform-origin: top; animation: stitch 400ms ease both; animation-delay: calc(var(--i) * 80ms); }
+  .motion-ok .stamp-press { animation: press 250ms ease-out both; }
+  .motion-ok .tl-fill { transform-origin: top; animation: fillY 500ms ease-out both; }
+  .motion-ok .hero-in { animation: riseIn 400ms ease-out 450ms both; }
+  @keyframes stitch { from { transform: scaleY(0); opacity: 0; } to { transform: scaleY(1); opacity: 1; } }
+  @keyframes press { from { transform: scale(1.15) rotate(-3deg); opacity: 0; } to { transform: scale(1) rotate(-3deg); opacity: 1; } }
+  @keyframes fillY { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  @keyframes riseIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+}
+
+@media (max-width: 767px) {
+  .spine { flex-direction: row; width: 100%; }
+  .spine i { width: 2.4rem; height: 0.22rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .reveal { opacity: 1 !important; transform: none !important; }
 }

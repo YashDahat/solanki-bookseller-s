@@ -1,9 +1,9 @@
-// GENERATED foundation scaffold — do not edit by hand.
 // Configurable site header. All content and design comes from props (see SiteHeaderProps).
-// Business-specific values live in src/config/siteConfig.ts, which the LLM generates.
+// Business-specific values live in src/config/siteConfig.ts.
+// Edit: "My account" button for signed-in users (desktop actions + mobile menu), next to Logout.
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Menu, X, ShoppingCart, LayoutDashboard } from 'lucide-react';
+import { Menu, X, ShoppingCart, LayoutDashboard, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/cart';
@@ -18,8 +18,6 @@ export default function SiteHeader({
   ctaButton,
   showAuth = true,
   showCart = true,
-  // Defaults use semantic tokens so the header follows the light/dark theme. Pass brand colours
-  // to override (see SiteHeaderProps) — fixed colours won't flip with the theme.
   bgClass = 'bg-background',
   textClass = 'text-foreground',
   hoverClass = 'hover:text-primary',
@@ -31,8 +29,6 @@ export default function SiteHeader({
   const navigate = useNavigate();
   const close = () => setMobileOpen(false);
 
-  // Globally-accessible cart button (icon + item-count badge) — rendered in the header, which
-  // appears on every public page via SiteLayout. Links to the public /cart view.
   const cartButton = (
     <Link to="/cart" onClick={close} aria-label="Cart" data-testid="cart-button">
       <Button variant="ghost" size="icon" className={`relative ${textClass} ${hoverClass}`}>
@@ -49,8 +45,6 @@ export default function SiteHeader({
     </Link>
   );
 
-  // Back-office entry for signed-in staff: ADMIN / SUPER_ADMIN go to the admin dashboard; STAFF (order board
-  // only) go straight to the board. Customers never see it.
   const role = isAuthenticated ? user?.role : undefined;
   const adminLink =
     role === 'ADMIN' || role === 'SUPER_ADMIN'
@@ -81,13 +75,11 @@ export default function SiteHeader({
     <header className={`${bgClass} ${textClass} py-4 sticky top-0 z-50 border-b border-border shadow-md`}>
       <div className="site-container flex items-center justify-between gap-4">
 
-        {/* Brand */}
         <Link to="/" onClick={close} className="flex items-center gap-2 font-bold text-xl">
           {logoUrl && <img src={logoUrl} alt={brandName} className="h-8 w-auto object-contain" />}
           <span>{brandName}</span>
         </Link>
 
-        {/* Desktop nav */}
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
           {navLinks.map(link =>
             link.external ? (
@@ -112,7 +104,6 @@ export default function SiteHeader({
           )}
         </nav>
 
-        {/* Desktop right actions */}
         <div className="hidden md:flex items-center gap-3">
           <ThemeToggle className={`${textClass} ${hoverClass}`} />
           <BranchPicker className={`${textClass} ${hoverClass}`} />
@@ -127,13 +118,24 @@ export default function SiteHeader({
           {adminButton(false)}
           {showAuth && (
             isAuthenticated ? (
-              <Button
-                variant="ghost"
-                onClick={handleLogout}
-                className={`${textClass} ${hoverClass} transition-colors duration-200`}
-              >
-                Logout
-              </Button>
+              <>
+                <Link to="/account" data-testid="my-account-link">
+                  <Button
+                    variant="ghost"
+                    className={`gap-2 ${textClass} ${hoverClass} transition-colors duration-200`}
+                  >
+                    <UserRound size={16} aria-hidden="true" />
+                    My account
+                  </Button>
+                </Link>
+                <Button
+                  variant="ghost"
+                  onClick={handleLogout}
+                  className={`${textClass} ${hoverClass} transition-colors duration-200`}
+                >
+                  Logout
+                </Button>
+              </>
             ) : (
               <>
                 <Link to="/login">
@@ -157,7 +159,6 @@ export default function SiteHeader({
           )}
         </div>
 
-        {/* Mobile right actions: cart stays visible in the top bar; hamburger opens the menu */}
         <div className="md:hidden flex items-center gap-1">
           <ThemeToggle className={`${textClass} ${hoverClass}`} />
           {showCart && cartButton}
@@ -174,7 +175,6 @@ export default function SiteHeader({
         </div>
       </div>
 
-      {/* Mobile menu */}
       {mobileOpen && (
         <nav className={`md:hidden mt-3 border-t border-border pt-4 flex flex-col gap-4 site-container`}>
           {navLinks.map(link =>
@@ -213,9 +213,17 @@ export default function SiteHeader({
             )}
             {showAuth && (
               isAuthenticated ? (
-                <Button variant="ghost" onClick={handleLogout} className={`${textClass} ${hoverClass}`}>
-                  Logout
-                </Button>
+                <>
+                  <Link to="/account" onClick={close}>
+                    <Button variant="ghost" className={`gap-2 ${textClass} ${hoverClass}`}>
+                      <UserRound size={16} aria-hidden="true" />
+                      My account
+                    </Button>
+                  </Link>
+                  <Button variant="ghost" onClick={handleLogout} className={`${textClass} ${hoverClass}`}>
+                    Logout
+                  </Button>
+                </>
               ) : (
                 <>
                   <Link to="/login" onClick={close}>

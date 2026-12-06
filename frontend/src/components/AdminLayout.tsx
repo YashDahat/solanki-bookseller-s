@@ -1,21 +1,23 @@
-// GENERATED foundation scaffold — minimal admin shell. Admin pages render inside this layout (NOT the
-// public SiteLayout). Generated sites add their own admin links here; the gallery link ships by default.
+// Admin shell. Generated sites add their own links to NAV.
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Image, Package, CalendarDays, Sparkles, ShoppingCart, Workflow, Plug, Store, Star,
-  MessageSquare, LifeBuoy, Users, ScrollText, BadgePercent, BarChart3, type LucideIcon,
+  MessageSquare, LifeBuoy, Users, ScrollText, BadgePercent, BarChart3, BookOpen, MessagesSquare, Lightbulb, Settings, type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 
-// Admin left-nav entries. Generated sites add their own links here; the icon is a lucide component.
 const NAV: { to: string; label: string; icon: LucideIcon; testId: string }[] = [
+  { to: '/admin/orders', label: 'Orders', icon: ShoppingCart, testId: 'admin-nav-orders' },
+  { to: '/admin/books', label: 'Books', icon: BookOpen, testId: 'admin-nav-books' },
+  { to: '/admin/requests', label: 'Ask Anand', icon: MessagesSquare, testId: 'admin-nav-requests' },
+  { to: '/admin/suggestions', label: 'Reader ideas', icon: Lightbulb, testId: 'admin-nav-suggestions' },
+  { to: '/admin/shop-settings', label: 'Shop settings', icon: Settings, testId: 'admin-nav-shop-settings' },
   { to: '/admin/media', label: 'Media library', icon: Image, testId: 'admin-nav-media' },
   { to: '/admin/products', label: 'Products', icon: Package, testId: 'admin-nav-products' },
   { to: '/admin/events', label: 'Events', icon: CalendarDays, testId: 'admin-nav-events' },
   { to: '/admin/recommendations', label: 'Recommendations', icon: Sparkles, testId: 'admin-nav-recommendations' },
-  { to: '/admin/orders', label: 'Orders', icon: ShoppingCart, testId: 'admin-nav-orders' },
   { to: '/admin/workflow', label: 'Workflow', icon: Workflow, testId: 'admin-nav-workflow' },
   { to: '/admin/connectors', label: 'Connectors', icon: Plug, testId: 'admin-nav-connectors' },
   { to: '/admin/branches', label: 'Branches', icon: Store, testId: 'admin-nav-branches' },
@@ -31,30 +33,16 @@ const NAV: { to: string; label: string; icon: LucideIcon; testId: string }[] = [
 export default function AdminLayout() {
   const { logout, user } = useAuth();
   const navigate = useNavigate();
-
-  // STAFF is the restricted order-board role: the board is their only screen, so collapse the nav to it.
   const isStaff = user?.role === 'STAFF';
   const nav = isStaff ? NAV.filter((n) => n.to === '/admin/orders') : NAV;
-
-  // The admin area follows the app-wide light/dark theme (chosen via the ThemeToggle in the header
-  // and persisted by the root ThemeProvider). The `dark` class lives on <html>, so Radix portals —
-  // dialogs, sheets, select dropdowns, toasts — that mount on document.body inherit the same tokens.
-
-  const onLogout = () => {
-    logout();
-    navigate('/');
-  };
-
+  const onLogout = () => { logout(); navigate('/'); };
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${isActive ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}`;
 
-  // Fixed-viewport shell: the header and left nav stay put; only <main> scrolls. The outer column is
-  // locked to the viewport height (overflow-hidden) and the content row grows into the remaining space
-  // (flex-1 + min-h-0), so each inner region owns its own scrollbar instead of the whole page scrolling.
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <header className="flex shrink-0 items-center justify-between border-b px-4 py-3">
-        <Link to="/admin/gallery" className="font-bold">Admin</Link>
+        <Link to="/admin/orders" className="font-bold">Admin</Link>
         <div className="flex items-center gap-3">
           <Link to="/" className="text-sm text-muted-foreground hover:underline">View site</Link>
           <ThemeToggle />
