@@ -4,7 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/** Admin create/update body for a book. */
+/** Admin create/update body for a book. Stock fields are optional (null = unchanged). */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -24,4 +24,7 @@ public class SiteBookUpsertRequest {
     private Boolean featured;
     private Boolean active;
     private Boolean demo;
+    private Boolean stockTracked;
+    private Integer stockOnHand;
+    private Integer lowStockThreshold;
 }

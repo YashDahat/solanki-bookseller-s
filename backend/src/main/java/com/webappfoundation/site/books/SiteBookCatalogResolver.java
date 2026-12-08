@@ -11,8 +11,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The BOOK sellable. Only active, orderable books resolve (OUT_OF_PRINT is refused, so the order spine
- * rejects it as "Item not available"). No InventoryProvider: availability is the shelf status, not a count.
+ * The BOOK sellable. Only active, orderable books resolve: OUT_OF_PRINT and tracked books with no stock are
+ * refused, so the order spine rejects them as "Item not available". Counts are held by SiteBookInventoryProvider.
  */
 @Component
 public class SiteBookCatalogResolver implements CatalogItemResolver {
@@ -36,6 +36,7 @@ public class SiteBookCatalogResolver implements CatalogItemResolver {
         return repository.findByIdIn(ids).stream()
                 .filter(SiteBook::isActive)
                 .filter(b -> b.getShelfStatus() != SiteShelfStatus.OUT_OF_PRINT)
+                .filter(b -> !b.trackedStock() || b.stockCount() > 0)
                 .map(this::toDto)
                 .toList();
     }
@@ -46,6 +47,7 @@ public class SiteBookCatalogResolver implements CatalogItemResolver {
         attrs.put("shelfStatus", b.getShelfStatus().name());
         attrs.put("format", b.getFormat().name());
         attrs.put("mrpRupees", b.getMrpRupees());
+        attrs.put("availability", b.availability());
         return CatalogItemDto.builder()
                 .itemType(ITEM_TYPE)
                 .itemId(b.getId())

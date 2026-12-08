@@ -9,7 +9,11 @@ import lombok.NoArgsConstructor;
 import java.time.Instant;
 import java.util.List;
 
-/** Public + admin shape of a book. {@code related} is only set on the detail endpoint. */
+/**
+ * Public + admin shape of a book. {@code related} is only set on the detail endpoint.
+ * Stock: admin responses always carry stockOnHand + lowStockThreshold; public responses carry stockOnHand
+ * only when availability is LOW (lowStockThreshold null). stockLeft is set only when availability is LOW.
+ */
 @Data
 @Builder
 @NoArgsConstructor
@@ -36,6 +40,12 @@ public class SiteBookDto {
     private boolean demo;
     private boolean orderable;
     private String workflowCode;
+    private boolean stockTracked;
+    private Integer stockOnHand;
+    private Integer lowStockThreshold;
+    /** IN_STOCK | LOW | OUT | UNTRACKED */
+    private String availability;
+    private Integer stockLeft;
     private Instant createdAt;
     private Instant updatedAt;
     @JsonInclude(JsonInclude.Include.NON_NULL)

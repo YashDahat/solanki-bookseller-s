@@ -16,8 +16,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
-/** Admin book management (ADMIN via /api/v1/admin/**). */
+/** Admin book management + stock (ADMIN via /api/v1/admin/**). */
 @RestController
 @RequestMapping("/api/v1/admin/books")
 public class SiteAdminBookController {
@@ -33,7 +34,22 @@ public class SiteAdminBookController {
         return service.adminList();
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("/lookup")
+    public List<SiteBookDto> lookup(@RequestParam(required = false) String q) {
+        return service.lookup(q);
+    }
+
+    @GetMapping("/low-stock")
+    public List<SiteBookDto> lowStock() {
+        return service.lowStock();
+    }
+
+    @PostMapping("/stock/receive")
+    public Map<String, Object> receive(@RequestBody SiteStockReceiveRequest request) {
+        return service.receive(request);
+    }
+
+    @GetMapping("/{id:\\d+}")
     public SiteBookDto get(@PathVariable Long id) {
         return service.adminGet(id);
     }

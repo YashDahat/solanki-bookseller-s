@@ -4,7 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/** PUT /api/v1/admin/shop-settings body. Null fields are left unchanged. */
+/** PUT /api/v1/admin/shop-settings body. Null fields are left unchanged; an empty upiId/upiPayeeName clears it. */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -14,4 +14,6 @@ public class SiteShopSettingsRequest {
     private String deliveryPinPrefix;
     private String whatsappNumber;
     private Integer replyByHour;
+    private String upiId;
+    private String upiPayeeName;
 }

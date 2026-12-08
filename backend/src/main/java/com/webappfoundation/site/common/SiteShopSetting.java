@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 
-/** Single-row, admin-editable shop settings (delivery, WhatsApp, reply-by hour). */
+/** Single-row, admin-editable shop settings (delivery, WhatsApp, reply-by hour, counter UPI). */
 @Data
 @Builder
 @NoArgsConstructor
@@ -45,6 +45,13 @@ public class SiteShopSetting {
     @Column(name = "reply_by_hour", nullable = false)
     @Builder.Default
     private int replyByHour = 11;
+
+    /** Counter UPI VPA (admin only; never on the public shop-info endpoint). */
+    @Column(name = "upi_id", length = 80)
+    private String upiId;
+
+    @Column(name = "upi_payee_name", length = 60)
+    private String upiPayeeName;
 
     @Column(name = "updated_at")
     private Instant updatedAt;

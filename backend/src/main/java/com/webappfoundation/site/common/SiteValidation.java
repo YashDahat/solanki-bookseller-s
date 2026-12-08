@@ -62,6 +62,26 @@ public final class SiteValidation {
         return check == s.charAt(12) - '0';
     }
 
+    /**
+     * Normalises any valid ISBN (10 or 13, hyphens/spaces allowed) to its 13-digit form;
+     * null when the input is blank or not a valid ISBN.
+     */
+    public static String toIsbn13(String raw) {
+        String s = normaliseIsbn(raw);
+        if (s == null || s.isEmpty()) return null;
+        if (s.matches("^\\d{13}$")) return validIsbn13(s) ? s : null;
+        if (s.matches("^\\d{9}[\\dX]$") && validIsbn(s)) {
+            String core = "978" + s.substring(0, 9);
+            int sum = 0;
+            for (int i = 0; i < 12; i++) {
+                int v = core.charAt(i) - '0';
+                sum += (i % 2 == 0) ? v : v * 3;
+            }
+            return core + ((10 - (sum % 10)) % 10);
+        }
+        return null;
+    }
+
     public static int length(String v) {
         return v == null ? 0 : v.trim().length();
     }

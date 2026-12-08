@@ -21,12 +21,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
-/** Books: public browse/search, admin CRUD + shelf status + bulk import (all admin writes audited). */
+/** Books: public browse/search, admin CRUD + shelf status + stock + bulk import (all admin writes audited). */
 @Service
 public class SiteBookService {
+
+    private static final int MAX_STOCK = 100000;
+    private static final int MAX_THRESHOLD = 1000;
+    private static final int MAX_RECEIVE = 500;
 
     private final SiteBookRepository repository;
     private final SiteFavouriteRepository favouriteRepository;
@@ -48,7 +52,9 @@ public class SiteBookService {
         int safeSize = Math.min(Math.max(size, 1), 100);
         int safePage = Math.max(page, 0);
         String needle = q == null ? null : q.trim().toLowerCase(Locale.ROOT);
-        String isbnNeedle = needle == null ? null : needle.replaceAll("[\\s\\-]", "");
+        String rawIsbn = needle == null ? null : needle.replaceAll("[\\s\\-]", "");
+        String as13 = SiteValidation.toIsbn13(rawIsbn);
+        String isbnNeedle = as13 != null ? as13 : rawIsbn;
         List<SiteBook> matches = repository.findByActiveTrue().stream()
                 .filter(b -> genre == null || b.getGenre() == genre)
                 .filter(b -> status == null || b.getShelfStatus() == status)
@@ -98,7 +104,7 @@ public class SiteBookService {
         return out;
     }
 
-    /** Active books by id (any status), for favourites and reply picks. */
+    /** Active books by id (any status), for favourites and reply picks (public shape). */
     public Map<Long, SiteBookDto> byIds(Collection<Long> ids) {
         if (ids == null || ids.isEmpty()) return Map.of();
         return repository.findByIdIn(ids).stream()
@@ -112,11 +118,83 @@ public class SiteBookService {
     // ── Admin ──
 
     public List<SiteBookDto> adminList() {
-        return repository.findAllByOrderByTitleAsc().stream().map(this::toDto).toList();
+        return repository.findAllByOrderByTitleAsc().stream().map(this::toAdminDto).toList();
     }
 
     public SiteBookDto adminGet(Long id) {
-        return toDto(find(id));
+        return toAdminDto(find(id));
+    }
+
+    /** Admin search for the stock / counter screens: exact ISBN first, then title/author/ISBN matches. Active only. */
+    public List<SiteBookDto> lookup(String q) {
+        String needle = SiteValidation.trimToNull(q);
+        if (needle == null) return List.of();
+        String lower = needle.toLowerCase(Locale.ROOT);
+        String digits = needle.replaceAll("[\\s\\-]", "").toUpperCase(Locale.ROOT);
+        List<SiteBook> out = new ArrayList<>();
+        if (digits.matches("^\\d{13}$") || digits.matches("^\\d{9}[\\dX]$")) {
+            String isbn = SiteValidation.toIsbn13(digits);
+            if (isbn != null) {
+                repository.findFirstByIsbn13(isbn).filter(SiteBook::isActive).ifPresent(out::add);
+            }
+        }
+        String isbnPart = digits.matches("^[\\dX]{3,}$") ? digits : null;
+        repository.findByActiveTrue().stream()
+                .filter(b -> out.stream().noneMatch(o -> o.getId().equals(b.getId())))
+                .filter(b -> contains(b.getTitle(), lower) || contains(b.getAuthor(), lower)
+                        || (isbnPart != null && b.getIsbn13() != null && b.getIsbn13().contains(isbnPart)))
+                .sorted(Comparator.comparing((SiteBook b) -> b.getTitle().toLowerCase(Locale.ROOT)))
+                .limit(20)
+                .forEach(out::add);
+        return out.stream().limit(20).map(this::toAdminDto).toList();
+    }
+
+    /** Tracked, active books at or under their low-stock threshold, lowest stock first. */
+    public List<SiteBookDto> lowStock() {
+        return repository.findByActiveTrue().stream()
+                .filter(SiteBook::trackedStock)
+                .filter(b -> b.stockCount() <= b.threshold())
+                .sorted(Comparator.comparingInt(SiteBook::stockCount)
+                        .thenComparing(b -> b.getTitle().toLowerCase(Locale.ROOT)))
+                .map(this::toAdminDto)
+                .toList();
+    }
+
+    /** Receive copies by ISBN scan: {found:true, book} or {found:false, isbn}. */
+    @Transactional
+    public Map<String, Object> receive(SiteStockReceiveRequest req) {
+        String isbn = req == null ? null : SiteValidation.toIsbn13(req.getIsbn());
+        if (isbn == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid ISBN-10 or ISBN-13");
+        }
+        Integer copies = req.getCopies();
+        if (copies == null || copies < 1 || copies > MAX_RECEIVE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Copies must be between 1 and " + MAX_RECEIVE);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        SiteBook b = repository.findFirstByIsbn13(isbn).orElse(null);
+        if (b == null) {
+            out.put("found", false);
+            out.put("isbn", isbn);
+            return out;
+        }
+        int before = b.trackedStock() ? b.stockCount() : 0;
+        int after = Math.min(before + copies, MAX_STOCK);
+        Instant now = Instant.now();
+        b.setStockTracked(true);
+        b.setStockOnHand(after);
+        if (b.getLowStockThreshold() == null) b.setLowStockThreshold(SiteBook.DEFAULT_LOW_STOCK_THRESHOLD);
+        if (b.getShelfStatus() == SiteShelfStatus.CAN_SOURCE) {
+            b.setShelfStatus(SiteShelfStatus.ON_SHELF);
+            b.setShelfUpdatedAt(now);
+        }
+        b.setUpdatedAt(now);
+        SiteBook saved = repository.save(b);
+        auditService.record("SITE_BOOK_STOCK_RECEIVED", "SUCCESS", "SITE_BOOK", String.valueOf(saved.getId()),
+                "copies=+" + copies + " stock " + before + " -> " + after);
+        out.put("found", true);
+        out.put("book", toAdminDto(saved));
+        return out;
     }
 
     @Transactional
@@ -126,11 +204,14 @@ public class SiteBookService {
         Instant now = Instant.now();
         SiteBook b = SiteBook.builder().createdAt(now).build();
         apply(b, req, now);
+        if (b.getStockTracked() == null) b.setStockTracked(false);
+        if (b.getStockOnHand() == null) b.setStockOnHand(0);
+        if (b.getLowStockThreshold() == null) b.setLowStockThreshold(SiteBook.DEFAULT_LOW_STOCK_THRESHOLD);
         b.setSlug(uniqueSlug(SiteValidation.trimToNull(req.getSlug()) != null ? req.getSlug() : b.getTitle(), null));
         SiteBook saved = repository.save(b);
         auditService.record("SITE_BOOK_CREATED", "SUCCESS", "SITE_BOOK", String.valueOf(saved.getId()),
-                "slug=" + saved.getSlug() + " status=" + saved.getShelfStatus());
-        return toDto(saved);
+                "slug=" + saved.getSlug() + " status=" + saved.getShelfStatus() + " " + stockSummary(saved));
+        return toAdminDto(saved);
     }
 
     @Transactional
@@ -138,6 +219,7 @@ public class SiteBookService {
         SiteBook b = find(id);
         List<String> errors = validate(req, b);
         if (!errors.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, String.join("; ", errors));
+        String stockBefore = stockSummary(b);
         Instant now = Instant.now();
         apply(b, req, now);
         String wantedSlug = SiteValidation.trimToNull(req.getSlug());
@@ -147,7 +229,12 @@ public class SiteBookService {
         SiteBook saved = repository.save(b);
         auditService.record("SITE_BOOK_UPDATED", "SUCCESS", "SITE_BOOK", String.valueOf(saved.getId()),
                 "slug=" + saved.getSlug() + " status=" + saved.getShelfStatus() + " active=" + saved.isActive());
-        return toDto(saved);
+        String stockAfter = stockSummary(saved);
+        if (!Objects.equals(stockBefore, stockAfter)) {
+            auditService.record("SITE_BOOK_STOCK_SET", "SUCCESS", "SITE_BOOK", String.valueOf(saved.getId()),
+                    stockBefore + " -> " + stockAfter);
+        }
+        return toAdminDto(saved);
     }
 
     @Transactional
@@ -170,23 +257,27 @@ public class SiteBookService {
         SiteBook saved = repository.save(b);
         auditService.record("SITE_BOOK_SHELF_STATUS", "SUCCESS", "SITE_BOOK", String.valueOf(id),
                 before + " -> " + status);
-        return toDto(saved);
+        return toAdminDto(saved);
     }
 
-    /** Columns: title, author, isbn13, genre, format, price, mrp, shelfStatus, shelfLocation, staffNote, featured
-     *  (+ optional slug, coverImageUrl, demo). Existing slug or ISBN → skipped. */
+    /** Columns: title, author, isbn13 (or isbn; ISBN-10 accepted), genre, format, price, mrp, shelfStatus,
+     *  shelfLocation, staffNote, featured (+ optional slug, coverImageUrl, demo, stock). Existing slug or ISBN → skipped.
+     *  A non-empty {@code stock} column makes the book stock-tracked with that count. */
     @Transactional
     public BulkUploadResult bulkImport(MultipartFile file) {
         BulkUploadResult result = BulkUploadResult.builder().build();
         List<Map<String, String>> rows = spreadsheetParser.parse(file);
         int rowNum = 1;
+        int stocked = 0;
         for (Map<String, String> row : rows) {
             rowNum++;
             try {
                 SiteBookUpsertRequest req = new SiteBookUpsertRequest();
                 req.setTitle(row.get("title"));
                 req.setAuthor(row.get("author"));
-                req.setIsbn13(SiteValidation.trimToNull(row.get("isbn13")));
+                String isbnRaw = SiteValidation.trimToNull(row.get("isbn13"));
+                if (isbnRaw == null) isbnRaw = SiteValidation.trimToNull(row.get("isbn"));
+                req.setIsbn13(isbnRaw);
                 req.setGenre(parseEnum(SiteBookGenre.class, row.get("genre"), "genre"));
                 req.setFormat(parseEnum(SiteBookFormat.class, row.getOrDefault("format", "PAPERBACK"), "format"));
                 req.setPriceRupees(SiteValidation.parseInt(row.get("price")));
@@ -201,13 +292,23 @@ public class SiteBookService {
                 req.setDemo(SiteValidation.parseBool(row.get("demo"), false));
                 req.setActive(true);
                 req.setSlug(row.get("slug"));
+                String stockRaw = SiteValidation.trimToNull(row.get("stock"));
+                if (stockRaw != null) {
+                    Integer stock = SiteValidation.parseInt(stockRaw);
+                    if (stock == null) {
+                        result.addError(rowNum, "Stock must be a whole number from 0 to " + MAX_STOCK);
+                        continue;
+                    }
+                    req.setStockTracked(true);
+                    req.setStockOnHand(stock);
+                }
                 List<String> errors = validate(req, null);
                 if (!errors.isEmpty()) {
                     result.addError(rowNum, String.join("; ", errors));
                     continue;
                 }
                 String slugBase = SiteValidation.trimToNull(req.getSlug()) != null ? req.getSlug() : req.getTitle();
-                String isbn = req.getIsbn13() == null ? null : SiteValidation.normaliseIsbn(req.getIsbn13());
+                String isbn = SiteValidation.toIsbn13(req.getIsbn13());
                 if (repository.existsBySlug(SiteValidation.slugify(slugBase))
                         || (isbn != null && repository.findFirstByIsbn13(isbn).isPresent())) {
                     result.setSkipped(result.getSkipped() + 1);
@@ -216,21 +317,41 @@ public class SiteBookService {
                 Instant now = Instant.now();
                 SiteBook b = SiteBook.builder().createdAt(now).build();
                 apply(b, req, now);
+                if (b.getStockTracked() == null) b.setStockTracked(false);
+                if (b.getStockOnHand() == null) b.setStockOnHand(0);
+                if (b.getLowStockThreshold() == null) b.setLowStockThreshold(SiteBook.DEFAULT_LOW_STOCK_THRESHOLD);
                 b.setSlug(uniqueSlug(slugBase, null));
                 repository.save(b);
+                if (b.trackedStock()) stocked++;
                 result.setCreated(result.getCreated() + 1);
             } catch (IllegalArgumentException e) {
                 result.addError(rowNum, e.getMessage());
             }
         }
         auditService.record("SITE_BOOK_BULK_IMPORT", "SUCCESS", "SITE_BOOK", null,
-                "created=" + result.getCreated() + " skipped=" + result.getSkipped() + " failed=" + result.getFailed());
+                "created=" + result.getCreated() + " skipped=" + result.getSkipped() + " failed=" + result.getFailed()
+                        + " withStock=" + stocked);
         return result;
     }
 
     // ── Helpers ──
 
+    /** Public shape: stockOnHand only when LOW, no threshold. */
     public SiteBookDto toDto(SiteBook b) {
+        SiteBookDto dto = baseDto(b);
+        if (!"LOW".equals(dto.getAvailability())) dto.setStockOnHand(null);
+        dto.setLowStockThreshold(null);
+        return dto;
+    }
+
+    /** Admin shape: full stock fields. */
+    public SiteBookDto toAdminDto(SiteBook b) {
+        return baseDto(b);
+    }
+
+    private SiteBookDto baseDto(SiteBook b) {
+        String availability = b.availability();
+        boolean low = "LOW".equals(availability);
         return SiteBookDto.builder()
                 .id(b.getId())
                 .itemType(SiteBookCatalogResolver.ITEM_TYPE)
@@ -251,11 +372,21 @@ public class SiteBookService {
                 .featured(b.isFeatured())
                 .active(b.isActive())
                 .demo(b.isDemo())
-                .orderable(b.isActive() && b.getShelfStatus() != SiteShelfStatus.OUT_OF_PRINT)
+                .orderable(b.isActive() && b.getShelfStatus() != SiteShelfStatus.OUT_OF_PRINT
+                        && !"OUT".equals(availability))
                 .workflowCode(b.getWorkflowCode())
+                .stockTracked(b.trackedStock())
+                .stockOnHand(b.stockCount())
+                .lowStockThreshold(b.threshold())
+                .availability(availability)
+                .stockLeft(low ? b.stockCount() : null)
                 .createdAt(b.getCreatedAt())
                 .updatedAt(b.getUpdatedAt())
                 .build();
+    }
+
+    private static String stockSummary(SiteBook b) {
+        return "tracked=" + b.trackedStock() + " stock=" + b.stockCount() + " threshold=" + b.threshold();
     }
 
     private SiteBook find(Long id) {
@@ -268,12 +399,13 @@ public class SiteBookService {
         if (titleLen < 1 || titleLen > 200) errors.add("Title is required (max 200 characters)");
         int authorLen = SiteValidation.length(r.getAuthor());
         if (authorLen < 1 || authorLen > 120) errors.add("Author is required (max 120 characters)");
-        String isbn = SiteValidation.trimToNull(r.getIsbn13());
-        if (isbn != null) {
-            if (!SiteValidation.validIsbn13(isbn)) {
-                errors.add("ISBN-13 must be 13 digits with a valid check digit");
+        String isbnRaw = SiteValidation.trimToNull(r.getIsbn13());
+        if (isbnRaw != null) {
+            String isbn = SiteValidation.toIsbn13(isbnRaw);
+            if (isbn == null) {
+                errors.add("ISBN must be a valid ISBN-10 or ISBN-13");
             } else {
-                repository.findFirstByIsbn13(SiteValidation.normaliseIsbn(isbn))
+                repository.findFirstByIsbn13(isbn)
                         .filter(o -> existing == null || !o.getId().equals(existing.getId()))
                         .ifPresent(o -> errors.add("Another book already has this ISBN"));
             }
@@ -290,6 +422,12 @@ public class SiteBookService {
         if (SiteValidation.length(r.getShelfLocation()) > 80) errors.add("Shelf location max 80 characters");
         if (SiteValidation.length(r.getStaffNote()) > 280) errors.add("Staff note max 280 characters");
         if (SiteValidation.length(r.getCoverImageUrl()) > 500) errors.add("Cover image URL max 500 characters");
+        if (r.getStockOnHand() != null && (r.getStockOnHand() < 0 || r.getStockOnHand() > MAX_STOCK)) {
+            errors.add("Stock must be between 0 and " + MAX_STOCK);
+        }
+        if (r.getLowStockThreshold() != null && (r.getLowStockThreshold() < 0 || r.getLowStockThreshold() > MAX_THRESHOLD)) {
+            errors.add("Low-stock threshold must be between 0 and " + MAX_THRESHOLD);
+        }
         String slug = SiteValidation.trimToNull(r.getSlug());
         if (slug != null && SiteValidation.slugify(slug).isEmpty()) errors.add("Slug must contain letters or digits");
         if (slug == null && existing == null && titleLen > 0 && SiteValidation.slugify(r.getTitle()).isEmpty()) {
@@ -301,8 +439,7 @@ public class SiteBookService {
     private void apply(SiteBook b, SiteBookUpsertRequest r, Instant now) {
         b.setTitle(r.getTitle().trim());
         b.setAuthor(r.getAuthor().trim());
-        String isbn = SiteValidation.trimToNull(r.getIsbn13());
-        b.setIsbn13(isbn == null ? null : SiteValidation.normaliseIsbn(isbn));
+        b.setIsbn13(SiteValidation.toIsbn13(r.getIsbn13()));
         b.setGenre(r.getGenre());
         b.setFormat(r.getFormat());
         b.setPriceRupees(r.getPriceRupees());
@@ -317,6 +454,9 @@ public class SiteBookService {
         if (r.getFeatured() != null) b.setFeatured(r.getFeatured());
         if (r.getActive() != null) b.setActive(r.getActive());
         if (r.getDemo() != null) b.setDemo(r.getDemo());
+        if (r.getStockTracked() != null) b.setStockTracked(r.getStockTracked());
+        if (r.getStockOnHand() != null) b.setStockOnHand(r.getStockOnHand());
+        if (r.getLowStockThreshold() != null) b.setLowStockThreshold(r.getLowStockThreshold());
         if (b.getWorkflowCode() == null) b.setWorkflowCode("book_order");
         b.setUpdatedAt(now);
     }
@@ -344,10 +484,5 @@ public class SiteBookService {
             if (e.name().equals(key)) return e;
         }
         throw new IllegalArgumentException("Unknown " + field + ": " + raw);
-    }
-
-    @SuppressWarnings("unused")
-    private static <T> Function<T, T> identity() {
-        return Function.identity();
     }
 }

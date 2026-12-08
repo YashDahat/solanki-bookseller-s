@@ -25,6 +25,8 @@ import java.time.Instant;
 @Table(name = "site_book", uniqueConstraints = @UniqueConstraint(name = "uk_site_book_slug", columnNames = {"slug"}))
 public class SiteBook {
 
+    public static final int DEFAULT_LOW_STOCK_THRESHOLD = 2;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -87,9 +89,42 @@ public class SiteBook {
     @Builder.Default
     private String workflowCode = "book_order";
 
+    /** Null = never stock-tracked (rows from before stock existed); read via {@link #trackedStock()}. */
+    @Column(name = "stock_tracked")
+    private Boolean stockTracked;
+
+    /** Copies on hand (online holds already deducted); read via {@link #stockCount()}. */
+    @Column(name = "stock_on_hand")
+    private Integer stockOnHand;
+
+    /** LOW when 0 &lt; stock &lt;= threshold; read via {@link #threshold()}. */
+    @Column(name = "low_stock_threshold")
+    private Integer lowStockThreshold;
+
     @Column(name = "created_at")
     private Instant createdAt;
 
     @Column(name = "updated_at")
     private Instant updatedAt;
+
+    public boolean trackedStock() {
+        return Boolean.TRUE.equals(stockTracked);
+    }
+
+    public int stockCount() {
+        return stockOnHand == null ? 0 : stockOnHand;
+    }
+
+    public int threshold() {
+        return lowStockThreshold == null ? DEFAULT_LOW_STOCK_THRESHOLD : lowStockThreshold;
+    }
+
+    /** IN_STOCK | LOW | OUT | UNTRACKED. */
+    public String availability() {
+        if (!trackedStock()) return "UNTRACKED";
+        int s = stockCount();
+        if (s <= 0) return "OUT";
+        if (s <= threshold()) return "LOW";
+        return "IN_STOCK";
+    }
 }

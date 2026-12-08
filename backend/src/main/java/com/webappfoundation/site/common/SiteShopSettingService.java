@@ -14,6 +14,8 @@ import java.util.List;
 @Service
 public class SiteShopSettingService {
 
+    private static final String UPI_PATTERN = "^[A-Za-z0-9.\\-_]{2,}@[A-Za-z]{2,}$";
+
     private final SiteShopSettingRepository repository;
     private final AuditService auditService;
 
@@ -43,6 +45,14 @@ public class SiteShopSettingService {
         if (req.getReplyByHour() != null && (req.getReplyByHour() < 0 || req.getReplyByHour() > 23)) {
             errors.add("Reply-by hour must be 0-23");
         }
+        String upiId = req.getUpiId() == null ? null : req.getUpiId().trim();
+        if (upiId != null && !upiId.isEmpty() && (upiId.length() > 80 || !upiId.matches(UPI_PATTERN))) {
+            errors.add("UPI ID must look like name@bank (e.g. solanki@okaxis)");
+        }
+        String payee = req.getUpiPayeeName() == null ? null : req.getUpiPayeeName().trim();
+        if (payee != null && payee.length() > 60) {
+            errors.add("UPI payee name can be at most 60 characters");
+        }
         if (!errors.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, String.join("; ", errors));
         }
@@ -52,11 +62,14 @@ public class SiteShopSettingService {
         if (req.getDeliveryPinPrefix() != null) s.setDeliveryPinPrefix(req.getDeliveryPinPrefix().trim());
         if (req.getWhatsappNumber() != null) s.setWhatsappNumber(req.getWhatsappNumber().trim());
         if (req.getReplyByHour() != null) s.setReplyByHour(req.getReplyByHour());
+        if (upiId != null) s.setUpiId(upiId.isEmpty() ? null : upiId);
+        if (payee != null) s.setUpiPayeeName(payee.isEmpty() ? null : payee);
         s.setUpdatedAt(Instant.now());
         SiteShopSetting saved = repository.save(s);
         auditService.record("SITE_SHOP_SETTINGS_UPDATED", "SUCCESS", "SITE_SHOP_SETTING", String.valueOf(saved.getId()),
                 "deliveryEnabled=" + saved.isDeliveryEnabled() + " fee=" + saved.getDeliveryFeeRupees()
-                        + " pinPrefix=" + saved.getDeliveryPinPrefix() + " replyByHour=" + saved.getReplyByHour());
+                        + " pinPrefix=" + saved.getDeliveryPinPrefix() + " replyByHour=" + saved.getReplyByHour()
+                        + " upiConfigured=" + (saved.getUpiId() != null));
         return saved;
     }
 
