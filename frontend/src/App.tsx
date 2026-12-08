@@ -47,6 +47,7 @@ import AdminBooksPage from '@/pages/admin/AdminBooksPage'
 import AdminRequestsPage from '@/pages/admin/AdminRequestsPage'
 import AdminSuggestionsPage from '@/pages/admin/AdminSuggestionsPage'
 import AdminShopSettingsPage from '@/pages/admin/AdminShopSettingsPage'
+import AdminDeskPage from '@/pages/admin/AdminDeskPage'
 import LoyaltyAdminLayout from '@/components/admin/LoyaltyAdminLayout'
 import LoyaltyOverviewPage from '@/pages/admin/loyalty/OverviewPage'
 import LoyaltyCustomersPage from '@/pages/admin/loyalty/CustomersPage'
@@ -114,6 +115,7 @@ export default function App() {
                 <Route path="support" element={<RequireAdmin><AdminSupportPage /></RequireAdmin>} />
                 <Route path="users" element={<RequireAdmin><AdminUsersPage /></RequireAdmin>} />
                 <Route path="products" element={<RequireAdmin><AdminProductsPage /></RequireAdmin>} />
+                <Route path="desk" element={<RequireAdmin><AdminDeskPage /></RequireAdmin>} />
                 <Route path="books" element={<RequireAdmin><AdminBooksPage /></RequireAdmin>} />
                 <Route path="requests" element={<RequireAdmin><AdminRequestsPage /></RequireAdmin>} />
                 <Route path="suggestions" element={<RequireAdmin><AdminSuggestionsPage /></RequireAdmin>} />

@@ -2,13 +2,14 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Image, Package, CalendarDays, Sparkles, ShoppingCart, Workflow, Plug, Store, Star,
-  MessageSquare, LifeBuoy, Users, ScrollText, BadgePercent, BarChart3, BookOpen, MessagesSquare, Lightbulb, Settings, type LucideIcon,
+  MessageSquare, LifeBuoy, Users, ScrollText, BadgePercent, BarChart3, BookOpen, MessagesSquare, Lightbulb, Settings, Receipt, type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
 
 const NAV: { to: string; label: string; icon: LucideIcon; testId: string }[] = [
+  { to: '/admin/desk', label: 'Shop desk', icon: Receipt, testId: 'admin-nav-desk' },
   { to: '/admin/orders', label: 'Orders', icon: ShoppingCart, testId: 'admin-nav-orders' },
   { to: '/admin/books', label: 'Books', icon: BookOpen, testId: 'admin-nav-books' },
   { to: '/admin/requests', label: 'Ask Anand', icon: MessagesSquare, testId: 'admin-nav-requests' },
