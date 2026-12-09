@@ -1,0 +1,9 @@
+# Keep the Docker build context small: dependencies and build output are rebuilt inside the image.
+**/node_modules
+frontend/dist
+backend/target
+backend/src/main/resources/static
+.git
+.env
+**/.env
+*.log
