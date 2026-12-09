@@ -1,0 +1,55 @@
+import apiClient from '@/api/client';
+import type { BulkUploadResult } from '@/types/bulkUpload';
+import type {
+  DeskStatus, InvoiceInput, PurchaseInvoice, RestockOrder, Supplier, SupplierAssignment, SupplierInput,
+} from '@/types/productsDesk';
+
+const upload = async (url: string, file: File): Promise<BulkUploadResult> => {
+  const form = new FormData();
+  form.append('file', file);
+  const { data } = await apiClient.post<BulkUploadResult>(url, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+  return data;
+};
+
+export const productsDeskService = {
+  status: async () => (await apiClient.get<DeskStatus>('/api/v1/admin/products-desk/status')).data,
+
+  suppliers: async () => (await apiClient.get<Supplier[]>('/api/v1/admin/suppliers')).data,
+  createSupplier: async (s: SupplierInput) => (await apiClient.post<Supplier>('/api/v1/admin/suppliers', s)).data,
+  updateSupplier: async (id: number, s: SupplierInput) => (await apiClient.put<Supplier>(`/api/v1/admin/suppliers/${id}`, s)).data,
+  deleteSupplier: async (id: number) => { await apiClient.delete(`/api/v1/admin/suppliers/${id}`); },
+  bulkSuppliers: (file: File) => upload('/api/v1/admin/suppliers/bulk-upload', file),
+  assignments: async () => (await apiClient.get<SupplierAssignment[]>('/api/v1/admin/suppliers/assignments')).data,
+  assign: async (bookIds: number[], supplierId: number | null) =>
+    (await apiClient.put<{ changed: number }>('/api/v1/admin/suppliers/assignments', { bookIds, supplierId })).data,
+
+  invoices: async () => (await apiClient.get<PurchaseInvoice[]>('/api/v1/admin/purchase-invoices')).data,
+  invoice: async (id: number) => (await apiClient.get<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}`)).data,
+  createInvoice: async (b: InvoiceInput) => (await apiClient.post<PurchaseInvoice>('/api/v1/admin/purchase-invoices', b)).data,
+  updateInvoice: async (id: number, b: InvoiceInput) => (await apiClient.put<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}`, b)).data,
+  commitInvoice: async (id: number) => (await apiClient.post<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}/commit`)).data,
+  discardInvoice: async (id: number) => (await apiClient.post<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}/discard`)).data,
+  bulkInvoiceLines: (file: File) => upload('/api/v1/admin/purchase-invoices/bulk-upload', file),
+
+  restockOrders: async () => (await apiClient.get<RestockOrder[]>('/api/v1/admin/restock-orders')).data,
+  generateRestock: async () => (await apiClient.post<RestockOrder[]>('/api/v1/admin/restock-orders/generate')).data,
+  updateRestockLines: async (id: number, lines: { lineId: number; orderQty: number }[]) =>
+    (await apiClient.put<RestockOrder>(`/api/v1/admin/restock-orders/${id}/lines`, { lines })).data,
+  approveRestock: async (id: number) => (await apiClient.post<RestockOrder>(`/api/v1/admin/restock-orders/${id}/approve`)).data,
+  markRestockSent: async (id: number) => (await apiClient.post<RestockOrder>(`/api/v1/admin/restock-orders/${id}/sent`)).data,
+  cancelRestock: async (id: number) => (await apiClient.post<RestockOrder>(`/api/v1/admin/restock-orders/${id}/cancel`)).data,
+  /** Downloads the purchase order .xlsx through the authenticated client. */
+  downloadRestockXlsx: async (id: number, fallbackName: string) => {
+    const res = await apiClient.get<Blob>(`/api/v1/admin/restock-orders/${id}/xlsx`, { responseType: 'blob' });
+    const cd = String(res.headers['content-disposition'] ?? '');
+    const m = /filename="?([^";]+)"?/.exec(cd);
+    const url = URL.createObjectURL(res.data);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = m?.[1] ?? fallbackName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+};

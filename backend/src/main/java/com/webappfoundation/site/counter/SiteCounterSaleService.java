@@ -31,7 +31,8 @@ import java.util.stream.Collectors;
 /**
  * Walk-in counter sales. Deliberately outside the order spine (no customer account, paid on the spot):
  * stock for tracked books is taken off atomically in the same transaction (all-or-nothing), prices come from
- * the DB, and payment goes through the {@link SiteCounterPaymentConfirmer} seam. Writes are audited (no PII).
+ * the DB, and payment goes through the {@link SiteCounterPaymentConfirmer} seam. An optional corridor discount
+ * (0-30%) comes off the whole sale. Writes are audited (no PII).
  */
 @Service
 public class SiteCounterSaleService {
@@ -39,6 +40,7 @@ public class SiteCounterSaleService {
     private static final String SHOP_NAME = "Solanki Booksellers";
     private static final int MAX_QTY = 50;
     private static final int MAX_LINES = 50;
+    private static final int MAX_DISCOUNT_PERCENT = 30;
     private static final DateTimeFormatter NUMBER_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final DateTimeFormatter RECEIPT_DATE = DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.ENGLISH);
 
@@ -85,6 +87,10 @@ public class SiteCounterSaleService {
             if (!SiteValidation.validMobile(phone)) throw bad("Enter a 10-digit mobile number starting with 6-9");
             phone = SiteValidation.normalisePhone(phone);
         }
+        int discountPercent = req.getDiscountPercent() == null ? 0 : req.getDiscountPercent();
+        if (discountPercent < 0 || discountPercent > MAX_DISCOUNT_PERCENT) {
+            throw bad("Discount must be between 0 and " + MAX_DISCOUNT_PERCENT + " percent");
+        }
 
         Map<Long, SiteBook> books = bookRepository.findByIdIn(wanted.keySet()).stream()
                 .collect(Collectors.toMap(SiteBook::getId, Function.identity()));
@@ -98,7 +104,7 @@ public class SiteCounterSaleService {
 
         // Take stock atomically (rolls back every line if any one comes up short).
         List<SiteCounterSaleLine> lines = new ArrayList<>();
-        int total = 0;
+        int subtotal = 0;
         for (Map.Entry<Long, Integer> e : wanted.entrySet()) {
             SiteBook b = books.get(e.getKey());
             int qty = e.getValue();
@@ -111,12 +117,14 @@ public class SiteCounterSaleService {
                 deducted = true;
             }
             int unit = b.getPriceRupees() == null ? 0 : b.getPriceRupees();
-            total += unit * qty;
+            subtotal += unit * qty;
             lines.add(SiteCounterSaleLine.builder()
                     .bookId(b.getId()).titleSnapshot(b.getTitle()).unitPriceRupees(unit).quantity(qty)
                     .stockDeducted(deducted)
                     .build());
         }
+        int discount = (int) Math.round(subtotal * discountPercent / 100.0);
+        int total = subtotal - discount;
 
         Instant now = Instant.now();
         String saleNumber = nextSaleNumber(now);
@@ -124,13 +132,15 @@ public class SiteCounterSaleService {
         SiteCounterSale sale = saleRepository.save(SiteCounterSale.builder()
                 .saleNumber(saleNumber).createdAt(now).createdByUserId(userId)
                 .paymentMethod(method).status(SiteCounterSaleStatus.COMPLETED)
-                .totalRupees(total).customerPhone(phone)
+                .totalRupees(total).subtotalRupees(subtotal)
+                .discountPercent(discountPercent).discountRupees(discount)
+                .customerPhone(phone)
                 .build());
         for (SiteCounterSaleLine l : lines) l.setSaleId(sale.getId());
         List<SiteCounterSaleLine> saved = lineRepository.saveAll(lines);
         auditService.record("SITE_COUNTER_SALE_CREATED", "SUCCESS", "SITE_COUNTER_SALE", String.valueOf(sale.getId()),
-                "sale=" + saleNumber + " total=" + total + " method=" + method + " books="
-                        + wanted.values().stream().mapToInt(Integer::intValue).sum());
+                "sale=" + saleNumber + " total=" + total + " subtotal=" + subtotal + " discountPct=" + discountPercent
+                        + " method=" + method + " books=" + wanted.values().stream().mapToInt(Integer::intValue).sum());
         return toDto(sale, saved);
     }
 
@@ -167,7 +177,7 @@ public class SiteCounterSaleService {
         LocalDate day = parseDate(date);
         List<SiteCounterSale> sales = salesOn(day);
         Map<Long, List<SiteCounterSaleLine>> lines = linesBySale(sales.stream().map(SiteCounterSale::getId).toList());
-        int count = 0, booksSold = 0, total = 0, cash = 0, upi = 0, voided = 0;
+        int count = 0, booksSold = 0, total = 0, cash = 0, upi = 0, voided = 0, discounts = 0;
         Map<String, Integer> byTitle = new LinkedHashMap<>();
         for (SiteCounterSale s : sales) {
             if (s.getStatus() == SiteCounterSaleStatus.VOIDED) {
@@ -177,6 +187,7 @@ public class SiteCounterSaleService {
             count++;
             int t = s.getTotalRupees() == null ? 0 : s.getTotalRupees();
             total += t;
+            discounts += s.getDiscountRupees() == null ? 0 : s.getDiscountRupees();
             if (s.getPaymentMethod() == SiteCounterPaymentMethod.CASH) cash += t;
             else upi += t;
             for (SiteCounterSaleLine l : lines.getOrDefault(s.getId(), List.of())) {
@@ -201,6 +212,7 @@ public class SiteCounterSaleService {
         out.put("totalRupees", total);
         out.put("cashRupees", cash);
         out.put("upiRupees", upi);
+        out.put("discountRupees", discounts);
         out.put("voidedCount", voided);
         out.put("topBooks", top);
         out.put("lowStock", bookService.lowStock());
@@ -247,6 +259,9 @@ public class SiteCounterSaleService {
                 .paymentMethod(s.getPaymentMethod())
                 .status(s.getStatus())
                 .totalRupees(s.getTotalRupees())
+                .subtotalRupees(s.getSubtotalRupees() == null ? s.getTotalRupees() : s.getSubtotalRupees())
+                .discountPercent(s.getDiscountPercent() == null ? 0 : s.getDiscountPercent())
+                .discountRupees(s.getDiscountRupees() == null ? 0 : s.getDiscountRupees())
                 .customerPhone(s.getCustomerPhone())
                 .voidReason(s.getVoidReason())
                 .items(items)
@@ -263,6 +278,11 @@ public class SiteCounterSaleService {
         for (SiteCounterSaleLineDto i : items) {
             t.append(i.getTitle()).append(" x").append(i.getQuantity()).append(" = ")
                     .append(inr(i.getUnitPriceRupees() * i.getQuantity())).append('\n');
+        }
+        int discount = s.getDiscountRupees() == null ? 0 : s.getDiscountRupees();
+        if (discount > 0) {
+            t.append("\nSubtotal: ").append(inr(s.getSubtotalRupees())).append('\n');
+            t.append("Corridor discount (").append(s.getDiscountPercent()).append("%): -").append(inr(discount)).append('\n');
         }
         t.append("\nTotal: ").append(inr(s.getTotalRupees())).append(" (").append(s.getPaymentMethod()).append(")\n");
         if (s.getStatus() == SiteCounterSaleStatus.VOIDED) t.append("This sale was voided.\n");

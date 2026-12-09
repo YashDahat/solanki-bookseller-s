@@ -47,8 +47,20 @@ public class SiteCounterSale {
     @Column(name = "status", nullable = false, length = 12)
     private SiteCounterSaleStatus status;
 
+    /** Amount actually collected (after any corridor discount). */
     @Column(name = "total_rupees", nullable = false)
     private Integer totalRupees;
+
+    /** Sum of line prices before discount (null on sales from before discounts existed = totalRupees). */
+    @Column(name = "subtotal_rupees")
+    private Integer subtotalRupees;
+
+    /** Corridor discount percent applied at the counter (0/null = none). */
+    @Column(name = "discount_percent")
+    private Integer discountPercent;
+
+    @Column(name = "discount_rupees")
+    private Integer discountRupees;
 
     @Column(name = "customer_phone", length = 10)
     private String customerPhone;
