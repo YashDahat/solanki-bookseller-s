@@ -1,0 +1,61 @@
+package com.webappfoundation.site.counter;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.time.Instant;
+
+/** A walk-in sale rung up at the stall (no customer account). Lines live in {@link SiteCounterSaleLine}. */
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+@Entity
+@Table(name = "site_counter_sale",
+        uniqueConstraints = @UniqueConstraint(name = "uk_site_counter_sale_number", columnNames = {"sale_number"}))
+public class SiteCounterSale {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "sale_number", nullable = false, length = 32)
+    private String saleNumber;
+
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
+
+    @Column(name = "created_by_user_id")
+    private Integer createdByUserId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method", nullable = false, length = 10)
+    private SiteCounterPaymentMethod paymentMethod;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 12)
+    private SiteCounterSaleStatus status;
+
+    @Column(name = "total_rupees", nullable = false)
+    private Integer totalRupees;
+
+    @Column(name = "customer_phone", length = 10)
+    private String customerPhone;
+
+    @Column(name = "void_reason", length = 200)
+    private String voidReason;
+
+    @Column(name = "voided_at")
+    private Instant voidedAt;
+}

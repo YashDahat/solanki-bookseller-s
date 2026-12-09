@@ -1,0 +1,36 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    env_file: .env
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      # temurin-jammy has no wget/curl — probe the port with bash's /dev/tcp instead
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 30s
+      retries: 3
+  # Local dev SMTP catcher — sends nowhere real; inspect captured email at http://localhost:8025.
+  # Point .env at it: SMTP_HOST=mailpit, SMTP_PORT=1025, SMTP_AUTH=false, SMTP_STARTTLS=false.
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "8025:8025"
+    restart: unless-stopped
+  # Object storage is AWS S3 in production (set S3_ENDPOINT blank, S3_PATH_STYLE=false and real keys in
+  # the environment). No MinIO service here; the app tolerates unreachable storage at boot.
+  db:
+    image: postgres:16-alpine
+    env_file: .env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 10s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  pgdata:
