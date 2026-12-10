@@ -30,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,20 +43,26 @@ import java.util.stream.Collectors;
 /**
  * "Ask Anand" reader requests. Each submission places a ₹0 order (itemType REQUEST, workflow reader_request)
  * through the fenced {@link OrderService}, which marks it paid and moves it to RECEIVED at once, and stores the
- * request inputs in the same transaction. Staff replies advance the order to ANSWERED via OrderService.
+ * request inputs in the same transaction. The request is then a conversation: Anand replies (with optional
+ * picks) and the reader can answer back, as many times as needed, until it is closed or withdrawn. Anand's
+ * replies advance the order to ANSWERED; a reader follow-up on an ANSWERED request moves it back to
+ * IN_PROGRESS so it shows up again as waiting for Anand. Stage moves always go through OrderService.
  */
 @Service
 public class SiteReaderRequestService {
 
     public static final String WORKFLOW = "reader_request";
+    public static final String STAGE_IN_PROGRESS = "IN_PROGRESS";
     public static final String STAGE_ANSWERED = "ANSWERED";
     public static final String STAGE_CLOSED = "CLOSED";
     public static final String STAGE_CANCELLED = "CANCELLED";
     private static final int MAX_PICKS = 6;
+    private static final int MAX_MESSAGE = 2000;
 
     private final SiteReaderRequestRepository requestRepository;
     private final SiteRequestPickRepository pickRepository;
     private final SiteRequestItemRepository itemRepository;
+    private final SiteRequestMessageRepository messageRepository;
     private final SiteBookRepository bookRepository;
     private final SiteBookService bookService;
     private final OrderService orderService;
@@ -68,6 +75,7 @@ public class SiteReaderRequestService {
     public SiteReaderRequestService(SiteReaderRequestRepository requestRepository,
                                     SiteRequestPickRepository pickRepository,
                                     SiteRequestItemRepository itemRepository,
+                                    SiteRequestMessageRepository messageRepository,
                                     SiteBookRepository bookRepository,
                                     SiteBookService bookService,
                                     OrderService orderService,
@@ -79,6 +87,7 @@ public class SiteReaderRequestService {
         this.requestRepository = requestRepository;
         this.pickRepository = pickRepository;
         this.itemRepository = itemRepository;
+        this.messageRepository = messageRepository;
         this.bookRepository = bookRepository;
         this.bookService = bookService;
         this.orderService = orderService;
@@ -189,14 +198,17 @@ public class SiteReaderRequestService {
         r = requestRepository.save(r);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("order", order);
-        out.put("request", toDto(r, orderRepository.findById(order.getId()).orElse(null), true));
+        out.put("request", toDto(r, orderRepository.findById(order.getId()).orElse(null), true, List.of()));
         return out;
     }
 
     public List<SiteReaderRequestDto> mine(Integer userId) {
         List<SiteReaderRequest> rows = requestRepository.findByUserIdOrderByCreatedAtDesc(userId);
         Map<Long, Order> orders = ordersFor(rows);
-        return rows.stream().map(r -> toDto(r, orders.get(r.getOrderId()), false)).toList();
+        Map<Long, List<SiteRequestMessage>> messages = messagesFor(rows);
+        return rows.stream()
+                .map(r -> toDto(r, orders.get(r.getOrderId()), false, messages.getOrDefault(r.getId(), List.of())))
+                .toList();
     }
 
     public SiteReaderRequestDto byOrder(Integer userId, Long orderId) {
@@ -205,7 +217,32 @@ public class SiteReaderRequestService {
         if (!r.getUserId().equals(userId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not your request");
         }
-        return toDto(r, orderRepository.findById(orderId).orElse(null), true);
+        return toDto(r, orderRepository.findById(orderId).orElse(null), true,
+                messageRepository.findByRequestIdOrderByCreatedAtAsc(r.getId()));
+    }
+
+    /** A reader's follow-up on their own request. Re-opens an answered request for Anand. */
+    @Transactional
+    public SiteReaderRequestDto readerMessage(Integer userId, Long requestId, SiteRequestMessageInput in) {
+        SiteReaderRequest r = find(requestId);
+        if (!r.getUserId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not your request");
+        }
+        String body = requireBody(in);
+        Order order = orderRepository.findById(r.getOrderId())
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + r.getOrderId()));
+        String stage = order.getCurrentStageCode();
+        if (STAGE_CANCELLED.equals(stage) || STAGE_CLOSED.equals(stage)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This request is closed — start a new one and Anand will pick it up");
+        }
+        messageRepository.save(SiteRequestMessage.builder()
+                .requestId(r.getId()).author(SiteRequestMessageAuthor.READER).body(body).createdAt(Instant.now())
+                .build());
+        if (STAGE_ANSWERED.equals(stage)) {
+            orderService.advanceStage(r.getOrderId(), STAGE_IN_PROGRESS);
+        }
+        return byOrder(userId, r.getOrderId());
     }
 
     // ── Admin ──
@@ -216,12 +253,13 @@ public class SiteReaderRequestService {
                 .toList();
         Map<Long, Order> orders = ordersFor(rows);
         Map<Integer, String> names = namesFor(rows);
+        Map<Long, List<SiteRequestMessage>> messages = messagesFor(rows);
         String wanted = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
         List<SiteReaderRequestDto> out = new ArrayList<>();
         for (SiteReaderRequest r : rows) {
             Order o = orders.get(r.getOrderId());
             if (wanted != null && (o == null || !wanted.equals(o.getCurrentStageCode()))) continue;
-            SiteReaderRequestDto dto = toDto(r, o, true);
+            SiteReaderRequestDto dto = toDto(r, o, true, messages.getOrDefault(r.getId(), List.of()));
             dto.setCustomerName(names.get(r.getUserId()));
             out.add(dto);
         }
@@ -230,16 +268,18 @@ public class SiteReaderRequestService {
 
     public SiteReaderRequestDto adminGet(Long id) {
         SiteReaderRequest r = find(id);
-        SiteReaderRequestDto dto = toDto(r, orderRepository.findById(r.getOrderId()).orElse(null), true);
+        SiteReaderRequestDto dto = toDto(r, orderRepository.findById(r.getOrderId()).orElse(null), true,
+                messageRepository.findByRequestIdOrderByCreatedAtAsc(r.getId()));
         dto.setCustomerName(namesFor(List.of(r)).get(r.getUserId()));
         return dto;
     }
 
+    /** Anand's reply: adds a message to the conversation and refreshes the picks shown to the reader. */
     @Transactional
     public SiteReaderRequestDto reply(Long id, SiteReplyRequest req) {
         SiteReaderRequest r = find(id);
         String text = req == null ? null : SiteValidation.trimToNull(req.getReplyText());
-        if (text == null || text.length() > 2000) {
+        if (text == null || text.length() > MAX_MESSAGE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reply text is required (max 2000 characters)");
         }
         List<SiteReplyRequest.Pick> picks = req.getPicks() == null ? List.of() : req.getPicks();
@@ -270,7 +310,7 @@ public class SiteReaderRequestService {
             rowNum++;
             Integer reqId = SiteValidation.parseInt(row.get("requestid"));
             String text = SiteValidation.trimToNull(row.get("replytext"));
-            if (reqId == null || text == null || text.length() > 2000) {
+            if (reqId == null || text == null || text.length() > MAX_MESSAGE) {
                 result.addError(rowNum, "requestId and replyText (max 2000) are required");
                 continue;
             }
@@ -323,8 +363,20 @@ public class SiteReaderRequestService {
         if (STAGE_CANCELLED.equals(stage)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This request was withdrawn");
         }
+        Instant now = Instant.now();
+        // Requests answered before conversations existed keep their first reply as the opening Anand message.
+        List<SiteRequestMessage> existing = messageRepository.findByRequestIdOrderByCreatedAtAsc(r.getId());
+        if (existing.isEmpty() && r.getReplyText() != null && r.getRepliedAt() != null) {
+            messageRepository.save(SiteRequestMessage.builder()
+                    .requestId(r.getId()).author(SiteRequestMessageAuthor.ANAND)
+                    .body(r.getReplyText()).createdAt(r.getRepliedAt())
+                    .build());
+        }
+        messageRepository.save(SiteRequestMessage.builder()
+                .requestId(r.getId()).author(SiteRequestMessageAuthor.ANAND).body(text).createdAt(now)
+                .build());
         r.setReplyText(text);
-        r.setRepliedAt(Instant.now());
+        r.setRepliedAt(now);
         requestRepository.save(r);
         pickRepository.deleteAll(pickRepository.findByRequestIdOrderByPositionAsc(r.getId()));
         int pos = 1;
@@ -346,10 +398,25 @@ public class SiteReaderRequestService {
                 .orElseThrow(() -> new ResourceNotFoundException("Request not found: " + id));
     }
 
+    private static String requireBody(SiteRequestMessageInput in) {
+        String body = in == null ? null : SiteValidation.trimToNull(in.getBody());
+        if (body == null || body.length() > MAX_MESSAGE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Write a message (max 2000 characters)");
+        }
+        return body;
+    }
+
     private Map<Long, Order> ordersFor(List<SiteReaderRequest> rows) {
         Set<Long> ids = rows.stream().map(SiteReaderRequest::getOrderId).collect(Collectors.toSet());
         if (ids.isEmpty()) return Map.of();
         return orderRepository.findAllById(ids).stream().collect(Collectors.toMap(Order::getId, Function.identity()));
+    }
+
+    private Map<Long, List<SiteRequestMessage>> messagesFor(List<SiteReaderRequest> rows) {
+        Set<Long> ids = rows.stream().map(SiteReaderRequest::getId).collect(Collectors.toSet());
+        if (ids.isEmpty()) return Map.of();
+        return messageRepository.findByRequestIdInOrderByCreatedAtAsc(ids).stream()
+                .collect(Collectors.groupingBy(SiteRequestMessage::getRequestId));
     }
 
     private Map<Integer, String> namesFor(List<SiteReaderRequest> rows) {
@@ -364,7 +431,26 @@ public class SiteReaderRequestService {
         return out;
     }
 
-    private SiteReaderRequestDto toDto(SiteReaderRequest r, Order o, boolean withPicks) {
+    /** The conversation thread; a legacy single reply (no stored messages) is shown as Anand's first message. */
+    private static List<SiteRequestMessageDto> thread(SiteReaderRequest r, List<SiteRequestMessage> rows) {
+        List<SiteRequestMessageDto> out = new ArrayList<>();
+        boolean hasAnand = rows.stream().anyMatch(m -> m.getAuthor() == SiteRequestMessageAuthor.ANAND);
+        if (!hasAnand && r.getReplyText() != null && r.getRepliedAt() != null) {
+            out.add(SiteRequestMessageDto.builder()
+                    .author(SiteRequestMessageAuthor.ANAND).body(r.getReplyText()).createdAt(r.getRepliedAt())
+                    .build());
+        }
+        for (SiteRequestMessage m : rows) {
+            out.add(SiteRequestMessageDto.builder()
+                    .id(m.getId()).author(m.getAuthor()).body(m.getBody()).createdAt(m.getCreatedAt())
+                    .build());
+        }
+        out.sort(Comparator.comparing(SiteRequestMessageDto::getCreatedAt,
+                Comparator.nullsFirst(Comparator.naturalOrder())));
+        return out;
+    }
+
+    private SiteReaderRequestDto toDto(SiteReaderRequest r, Order o, boolean withPicks, List<SiteRequestMessage> rows) {
         String stageLabel = null;
         boolean cancellable = false;
         if (o != null && o.getCurrentStageCode() != null) {
@@ -378,20 +464,27 @@ public class SiteReaderRequestService {
         }
         List<SiteReaderRequestDto.PickDto> picks = null;
         if (withPicks) {
-            List<SiteRequestPick> rows = pickRepository.findByRequestIdOrderByPositionAsc(r.getId());
-            Map<Long, SiteBookDto> books = bookService.byIds(rows.stream().map(SiteRequestPick::getBookId).toList());
+            List<SiteRequestPick> pickRows = pickRepository.findByRequestIdOrderByPositionAsc(r.getId());
+            Map<Long, SiteBookDto> books = bookService.byIds(pickRows.stream().map(SiteRequestPick::getBookId).toList());
             picks = new ArrayList<>();
-            for (SiteRequestPick p : rows) {
+            for (SiteRequestPick p : pickRows) {
                 SiteBookDto b = books.get(p.getBookId());
                 if (b == null) continue; // book since deleted
                 picks.add(SiteReaderRequestDto.PickDto.builder().position(p.getPosition()).note(p.getNote()).book(b).build());
             }
         }
+        List<SiteRequestMessageDto> messages = thread(r, rows == null ? List.of() : rows);
+        String stage = o == null ? null : o.getCurrentStageCode();
+        boolean open = !STAGE_CANCELLED.equals(stage) && !STAGE_CLOSED.equals(stage);
+        boolean awaitingAnand = open && (messages.isEmpty()
+                ? r.getRepliedAt() == null
+                : messages.get(messages.size() - 1).getAuthor() == SiteRequestMessageAuthor.READER);
+        Instant lastActivity = messages.isEmpty() ? r.getCreatedAt() : messages.get(messages.size() - 1).getCreatedAt();
         return SiteReaderRequestDto.builder()
                 .id(r.getId())
                 .orderId(r.getOrderId())
                 .orderNumber(o == null ? null : o.getOrderNumber())
-                .stageCode(o == null ? null : o.getCurrentStageCode())
+                .stageCode(stage)
                 .stageLabel(stageLabel)
                 .cancellable(cancellable)
                 .requestType(r.getRequestType())
@@ -415,6 +508,10 @@ public class SiteReaderRequestService {
                 .repliedAt(r.getRepliedAt())
                 .createdAt(r.getCreatedAt())
                 .picks(picks)
+                .messages(messages)
+                .awaitingAnand(awaitingAnand)
+                .open(open)
+                .lastActivityAt(lastActivity)
                 .build();
     }
 

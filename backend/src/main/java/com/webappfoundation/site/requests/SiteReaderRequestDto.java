@@ -42,6 +42,13 @@ public class SiteReaderRequestDto {
     private Instant repliedAt;
     private Instant createdAt;
     private List<PickDto> picks;
+    /** The conversation after the original request, oldest first. */
+    private List<SiteRequestMessageDto> messages;
+    /** True when the reader spoke last (or nobody has replied yet) and the request is still open. */
+    private boolean awaitingAnand;
+    /** True when the conversation is still open for new messages. */
+    private boolean open;
+    private Instant lastActivityAt;
 
     @Data
     @Builder

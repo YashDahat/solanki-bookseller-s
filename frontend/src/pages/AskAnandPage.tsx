@@ -3,13 +3,15 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { useAuth } from '@/context/AuthContext';
 import { siteService } from '@/services/siteService';
-import { useGenres, useShopInfo } from '@/hooks/siteHooks';
+import { useGenres, useMyRequests, useShopInfo } from '@/hooks/siteHooks';
 import { withToast } from '@/lib/apiToast';
-import type { ReaderRequestInput, RequestType } from '@/types/site';
+import type { ReaderRequest, ReaderRequestInput, RequestType } from '@/types/site';
+import { requestSummary } from '@/components/site/RequestConversation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 const DRAFT = 'solanki.askDraft';
 const TYPES: { id: RequestType; label: string; q: string }[] = [
@@ -44,12 +46,74 @@ function validate(f: Form): Record<string, string> {
   return e;
 }
 
+const TYPE_LABEL: Record<RequestType, string> = { RECOMMEND: 'Recommend my next read', SOURCE: 'Find this book', NOTIFY: 'Tell me when it’s in' };
+
+function requestStatus(r: ReaderRequest): { label: string; cls: string } {
+  if (!r.open) return { label: r.stageLabel || 'Closed', cls: 'hanko--out' };
+  if (r.awaitingAnand) return { label: 'Waiting for Anand', cls: 'hanko--source' };
+  return { label: 'Anand replied · your turn', cls: 'hanko--done' };
+}
+
+/** The reader's previous Ask Anand requests; each opens its conversation. */
+function MyRequests() {
+  const { isAuthenticated } = useAuth();
+  const { data, isLoading } = useMyRequests();
+  if (!isAuthenticated) {
+    return (
+      <p className="paper-card p-5">
+        Sign in to see your requests and Anand’s replies.{' '}
+        <Link className="underline" to={`/login?redirect=${encodeURIComponent('/ask-anand?tab=mine')}`}>Sign in</Link>
+      </p>
+    );
+  }
+  if (isLoading) return <p className="text-muted-foreground">Loading your requests…</p>;
+  if (!data || data.length === 0) {
+    return <p className="paper-card p-5 text-muted-foreground">You haven’t asked Anand anything yet. Use the New request tab to start.</p>;
+  }
+  return (
+    <ul className="space-y-3" aria-label="My requests">
+      {data.map((r) => {
+        const s = requestStatus(r);
+        const last = r.messages.length ? r.messages[r.messages.length - 1] : null;
+        return (
+          <li key={r.id}>
+            <Link to={`/orders/${r.orderId}`} className="paper-card block p-4 transition-colors hover:bg-accent">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-semibold">{TYPE_LABEL[r.requestType]}</p>
+                  <p className="break-words text-sm text-muted-foreground">{requestSummary(r)}</p>
+                </div>
+                <span className={`hanko ${s.cls}`}>{s.label}</span>
+              </div>
+              {last && (
+                <p className="mt-2 line-clamp-2 break-words text-sm">
+                  <span className="font-semibold">{last.author === 'ANAND' ? 'Anand' : 'You'}:</span> {last.body}
+                </p>
+              )}
+              <p className="mt-2 text-xs text-muted-foreground">
+                {r.orderNumber} · {r.messages.length} {r.messages.length === 1 ? 'message' : 'messages'} · updated{' '}
+                {new Date(r.lastActivityAt ?? r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+              </p>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export default function AskAnandPage() {
-  const [sp] = useSearchParams();
+  const [sp, setSp] = useSearchParams();
   const navigate = useNavigate();
   const { isAuthenticated } = useAuth();
   const { data: shop } = useShopInfo();
   const { data: genres } = useGenres();
+  const tab = sp.get('tab') === 'mine' ? 'mine' : 'new';
+  const setTab = (t: string) => {
+    const next = new URLSearchParams(sp);
+    if (t === 'mine') next.set('tab', 'mine'); else next.delete('tab');
+    setSp(next, { replace: true });
+  };
   const [f, setF] = useState<Form>(() => {
     const t = TYPES.find((x) => x.q === sp.get('type'));
     let draft: Partial<Form> = {};
@@ -91,57 +155,70 @@ export default function AskAnandPage() {
     <div className="page page--narrow space-y-6">
       <header>
         <h1 className="font-display h-section text-primary">Tell me what you’ve loved, and I’ll find what you’ll love next.</h1>
-        <p className="mt-2 text-muted-foreground">{promise}</p>
+        <p className="mt-2 text-muted-foreground">{promise} Anand may ask you a question back, and you can reply in the same conversation.</p>
       </header>
 
-      <div role="tablist" aria-label="Request type" className="flex flex-wrap gap-2">
-        {TYPES.map((t) => (
-          <button key={t.id} role="tab" aria-selected={f.requestType === t.id} type="button" onClick={() => set('requestType', t.id)}
-            className={`rounded-full border px-4 py-2 ${f.requestType === t.id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}`}>{t.label}</button>
-        ))}
-      </div>
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto">
+          <TabsTrigger value="new">New request</TabsTrigger>
+          <TabsTrigger value="mine">My requests</TabsTrigger>
+        </TabsList>
 
-      <form className="paper-card space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
-        {touched && errList.length > 0 && (
-          <div role="alert" className="rounded border border-destructive bg-destructive/10 p-3 text-sm text-destructive"><ul className="list-disc pl-5">{errList.map((m) => <li key={m}>{m}</li>)}</ul></div>
-        )}
-        {f.requestType === 'RECOMMEND' ? (
-          <>
-            <div><Label htmlFor="ll">The last book (or author) I loved</Label><Input id="ll" className={bad('lastLoved')} value={f.lastLoved} maxLength={200} onChange={(e) => set('lastLoved', e.target.value)} /></div>
-            <div><Label htmlFor="fa">Favourite authors (optional)</Label><Input id="fa" className={bad('favouriteAuthors')} value={f.favouriteAuthors} maxLength={200} onChange={(e) => set('favouriteAuthors', e.target.value)} /></div>
-            <fieldset><legend className="mb-1 text-sm font-medium">Genres I like (optional)</legend>
-              <div className="flex flex-wrap gap-2">{(genres ?? []).map((g) => { const on = f.genres.includes(g.code); return (
-                <button key={g.code} type="button" aria-pressed={on} onClick={() => set('genres', on ? f.genres.filter((x) => x !== g.code) : [...f.genres, g.code])} className={`rounded-full border px-3 py-2 text-sm ${on ? 'bg-primary text-primary-foreground' : 'bg-card'}`}>{g.label}</button>); })}</div>
-            </fieldset>
+        <TabsContent value="new" className="mt-4 space-y-6">
+          <div role="tablist" aria-label="Request type" className="flex flex-wrap gap-2">
+            {TYPES.map((t) => (
+              <button key={t.id} role="tab" aria-selected={f.requestType === t.id} type="button" onClick={() => set('requestType', t.id)}
+                className={`rounded-full border px-4 py-2 ${f.requestType === t.id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}`}>{t.label}</button>
+            ))}
+          </div>
+
+          <form className="paper-card space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+            {touched && errList.length > 0 && (
+              <div role="alert" className="rounded border border-destructive bg-destructive/10 p-3 text-sm text-destructive"><ul className="list-disc pl-5">{errList.map((m) => <li key={m}>{m}</li>)}</ul></div>
+            )}
+            {f.requestType === 'RECOMMEND' ? (
+              <>
+                <div><Label htmlFor="ll">The last book (or author) I loved</Label><Input id="ll" className={bad('lastLoved')} value={f.lastLoved} maxLength={200} onChange={(e) => set('lastLoved', e.target.value)} /></div>
+                <div><Label htmlFor="fa">Favourite authors (optional)</Label><Input id="fa" className={bad('favouriteAuthors')} value={f.favouriteAuthors} maxLength={200} onChange={(e) => set('favouriteAuthors', e.target.value)} /></div>
+                <fieldset><legend className="mb-1 text-sm font-medium">Genres I like (optional)</legend>
+                  <div className="flex flex-wrap gap-2">{(genres ?? []).map((g) => { const on = f.genres.includes(g.code); return (
+                    <button key={g.code} type="button" aria-pressed={on} onClick={() => set('genres', on ? f.genres.filter((x) => x !== g.code) : [...f.genres, g.code])} className={`rounded-full border px-3 py-2 text-sm ${on ? 'bg-primary text-primary-foreground' : 'bg-card'}`}>{g.label}</button>); })}</div>
+                </fieldset>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div><Label htmlFor="rf">I’m reading for</Label>
+                    <select id="rf" className="h-10 w-full rounded-md border bg-background px-2" value={f.readingFor} onChange={(e) => set('readingFor', e.target.value as Form['readingFor'])}><option value="SELF">Myself</option><option value="GIFT">A gift</option><option value="CHILD">A child</option></select></div>
+                  {f.readingFor === 'CHILD' && <div><Label htmlFor="ca">Child’s age</Label><Input id="ca" inputMode="numeric" className={bad('childAge')} value={f.childAge} onChange={(e) => set('childAge', e.target.value)} /></div>}
+                  <div><Label htmlFor="bu">Budget</Label><select id="bu" className="h-10 w-full rounded-md border bg-background px-2" value={f.budget} onChange={(e) => set('budget', e.target.value)}>{BUDGETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+                  <div><Label htmlFor="la">Language</Label><select id="la" className="h-10 w-full rounded-md border bg-background px-2" value={f.language} onChange={(e) => set('language', e.target.value)}>{LANGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div><Label htmlFor="ti">Book title{f.requestType === 'NOTIFY' ? ' / series and volume' : ''}</Label><Input id="ti" className={bad('title')} value={f.title} maxLength={200} onChange={(e) => set('title', e.target.value)} /></div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div><Label htmlFor="au">Author (optional)</Label><Input id="au" value={f.author} maxLength={120} onChange={(e) => set('author', e.target.value)} /></div>
+                  <div><Label htmlFor="is">ISBN (optional)</Label><Input id="is" inputMode="numeric" className={bad('isbn')} value={f.isbn} onChange={(e) => set('isbn', e.target.value)} /></div>
+                  <div><Label htmlFor="ed">Edition (optional)</Label><Input id="ed" value={f.edition} maxLength={80} onChange={(e) => set('edition', e.target.value)} /></div>
+                  {f.requestType === 'SOURCE' && <div><Label htmlFor="co">Copies</Label><Input id="co" inputMode="numeric" className={bad('copies')} value={f.copies} onChange={(e) => set('copies', e.target.value)} /></div>}
+                </div>
+              </>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
-              <div><Label htmlFor="rf">I’m reading for</Label>
-                <select id="rf" className="h-10 w-full rounded-md border bg-background px-2" value={f.readingFor} onChange={(e) => set('readingFor', e.target.value as Form['readingFor'])}><option value="SELF">Myself</option><option value="GIFT">A gift</option><option value="CHILD">A child</option></select></div>
-              {f.readingFor === 'CHILD' && <div><Label htmlFor="ca">Child’s age</Label><Input id="ca" inputMode="numeric" className={bad('childAge')} value={f.childAge} onChange={(e) => set('childAge', e.target.value)} /></div>}
-              <div><Label htmlFor="bu">Budget</Label><select id="bu" className="h-10 w-full rounded-md border bg-background px-2" value={f.budget} onChange={(e) => set('budget', e.target.value)}>{BUDGETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
-              <div><Label htmlFor="la">Language</Label><select id="la" className="h-10 w-full rounded-md border bg-background px-2" value={f.language} onChange={(e) => set('language', e.target.value)}>{LANGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
+              <div><Label htmlFor="ph">Mobile number</Label><Input id="ph" type="tel" inputMode="numeric" autoComplete="tel-national" className={bad('contactPhone')} value={f.contactPhone} maxLength={10} onChange={(e) => set('contactPhone', e.target.value.replace(/\D/g, ''))} /></div>
+              <label className="flex items-center gap-2 self-end pb-2"><input type="checkbox" className="h-5 w-5" checked={f.preferWhatsapp} onChange={(e) => set('preferWhatsapp', e.target.checked)} />Reach me on WhatsApp</label>
             </div>
-          </>
-        ) : (
-          <>
-            <div><Label htmlFor="ti">Book title{f.requestType === 'NOTIFY' ? ' / series and volume' : ''}</Label><Input id="ti" className={bad('title')} value={f.title} maxLength={200} onChange={(e) => set('title', e.target.value)} /></div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div><Label htmlFor="au">Author (optional)</Label><Input id="au" value={f.author} maxLength={120} onChange={(e) => set('author', e.target.value)} /></div>
-              <div><Label htmlFor="is">ISBN (optional)</Label><Input id="is" inputMode="numeric" className={bad('isbn')} value={f.isbn} onChange={(e) => set('isbn', e.target.value)} /></div>
-              <div><Label htmlFor="ed">Edition (optional)</Label><Input id="ed" value={f.edition} maxLength={80} onChange={(e) => set('edition', e.target.value)} /></div>
-              {f.requestType === 'SOURCE' && <div><Label htmlFor="co">Copies</Label><Input id="co" inputMode="numeric" className={bad('copies')} value={f.copies} onChange={(e) => set('copies', e.target.value)} /></div>}
+            <div><Label htmlFor="no">Anything else? (optional)</Label><Textarea id="no" className={bad('notes')} value={f.notes} maxLength={500} onChange={(e) => set('notes', e.target.value)} /></div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" size="lg" disabled={send.isPending || (touched && errList.length > 0)}>{send.isPending ? 'Sending…' : 'Send to Anand'}</Button>
+              {!isAuthenticated && <span className="text-sm text-muted-foreground">You’ll be asked to sign in first. Your answers are kept. <Link className="underline" to="/signup">Create an account</Link></span>}
             </div>
-          </>
-        )}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div><Label htmlFor="ph">Mobile number</Label><Input id="ph" type="tel" inputMode="numeric" autoComplete="tel-national" className={bad('contactPhone')} value={f.contactPhone} maxLength={10} onChange={(e) => set('contactPhone', e.target.value.replace(/\D/g, ''))} /></div>
-          <label className="flex items-center gap-2 self-end pb-2"><input type="checkbox" className="h-5 w-5" checked={f.preferWhatsapp} onChange={(e) => set('preferWhatsapp', e.target.checked)} />Reach me on WhatsApp</label>
-        </div>
-        <div><Label htmlFor="no">Anything else? (optional)</Label><Textarea id="no" className={bad('notes')} value={f.notes} maxLength={500} onChange={(e) => set('notes', e.target.value)} /></div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" size="lg" disabled={send.isPending || (touched && errList.length > 0)}>{send.isPending ? 'Sending…' : 'Send to Anand'}</Button>
-          {!isAuthenticated && <span className="text-sm text-muted-foreground">You’ll be asked to sign in first. Your answers are kept. <Link className="underline" to="/signup">Create an account</Link></span>}
-        </div>
-      </form>
+          </form>
+        </TabsContent>
+
+        <TabsContent value="mine" className="mt-4">
+          <MyRequests />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

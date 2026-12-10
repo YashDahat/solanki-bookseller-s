@@ -40,6 +40,24 @@ export function useToggleFavourite() {
 export function useRequestByOrder(orderId: number | null, enabled: boolean) {
   return useQuery({ queryKey: ['request-by-order', orderId], queryFn: () => siteService.requestByOrder(orderId as number), enabled: enabled && orderId != null });
 }
+/** The signed-in reader's Ask Anand requests, newest first. */
+export function useMyRequests() {
+  const { isAuthenticated } = useAuth();
+  return useQuery({ queryKey: ['my-requests'], queryFn: siteService.myRequests, enabled: isAuthenticated });
+}
+/** Reader follow-up on an Ask Anand request; refreshes the thread, the list and the order's stage. */
+export function usePostRequestMessage(requestId: number | null, orderId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: string) => withToast(siteService.postRequestMessage(requestId as number, body), 'Sent to Anand'),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['request-by-order', orderId] });
+      qc.invalidateQueries({ queryKey: ['my-requests'] });
+      qc.invalidateQueries({ queryKey: ['order', orderId] });
+      qc.invalidateQueries({ queryKey: ['orders', 'mine'] });
+    },
+  });
+}
 export function useBookOrderDetails(orderId: number | null, enabled: boolean) {
   return useQuery({ queryKey: ['book-order-details', orderId], queryFn: () => siteService.bookOrderDetails(orderId as number), enabled: enabled && orderId != null });
 }
