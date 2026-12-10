@@ -1,0 +1,29 @@
+package com.webappfoundation.site.purchasing;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class SitePurchaseInvoiceLineDto {
+    private Long id;
+    private Integer lineNo;
+    private String isbn13;
+    private String hsnCode;
+    private String title;
+    private String author;
+    private Integer quantity;
+    private Integer mrpRupees;
+    private String genre;
+    private String coverImageUrl;
+    /** Catalogue book this ISBN already matches (null = will be created on commit). */
+    private Long matchedBookId;
+    private String matchedTitle;
+    private Integer matchedStock;
+    private Long bookId;
+    private String commitResult;
+}

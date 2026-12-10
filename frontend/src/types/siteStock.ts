@@ -19,13 +19,15 @@ export type PayMethod = 'CASH' | 'UPI';
 
 export interface CounterSale {
   id: number; saleNumber: string; createdAt: string; paymentMethod: PayMethod; status: 'COMPLETED' | 'VOIDED';
-  totalRupees: number; customerPhone?: string | null; voidReason?: string | null;
+  totalRupees: number; subtotalRupees?: number | null; discountPercent?: number | null; discountRupees?: number | null;
+  customerPhone?: string | null; voidReason?: string | null;
   items: { bookId: number; title: string; quantity: number; unitPriceRupees: number }[];
   receiptWhatsappUrl?: string | null;
 }
 
 export interface SalesSummary {
   date: string; salesCount: number; booksSold: number; totalRupees: number; cashRupees: number; upiRupees: number; voidedCount: number;
+  discountRupees?: number;
   topBooks: { title: string; quantity: number }[]; lowStock: SiteBook[];
 }
 

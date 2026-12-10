@@ -16,4 +16,6 @@ public class SiteCounterSaleRequest {
     private String paymentMethod;
     /** Optional 10-digit Indian mobile (6-9 start) for the WhatsApp receipt. */
     private String customerPhone;
+    /** Optional corridor discount, 0-30 percent off the whole sale. */
+    private Integer discountPercent;
 }

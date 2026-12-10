@@ -7,9 +7,11 @@ import QrCode from '@/components/site/QrCode';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { withToast } from '@/lib/apiToast';
 import { inr } from '@/lib/format';
+import { CORRIDOR_DISCOUNT_PERCENT } from '@/config/productsDesk';
 import { siteService } from '@/services/siteService';
 import { stockService } from '@/services/stockService';
 import type { SiteBook } from '@/types/site';
@@ -18,6 +20,7 @@ import '@/types/siteStock';
 
 interface Line { book: SiteBook; qty: number }
 
+/** Camera counter checkout: scan ISBNs, apply the corridor discount, take cash or UPI (QR), stock comes off on completion. */
 export default function CounterSale() {
   const qc = useQueryClient();
   const [q, setQ] = useState('');
@@ -25,6 +28,7 @@ export default function CounterSale() {
   const [lines, setLines] = useState<Line[]>([]);
   const [scan, setScan] = useState(false);
   const [phone, setPhone] = useState('');
+  const [corridor, setCorridor] = useState(false);
   const [upiOpen, setUpiOpen] = useState(false);
   const [done, setDone] = useState<Sale | null>(null);
   const { data: settings } = useQuery({ queryKey: ['shop-settings'], queryFn: siteService.shopSettings });
@@ -32,7 +36,10 @@ export default function CounterSale() {
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 250); return () => clearTimeout(t); }, [q]);
   const { data: results } = useQuery({ queryKey: ['desk-lookup', dq], queryFn: () => stockService.lookup(dq), enabled: dq.length >= 2 });
 
-  const total = lines.reduce((s, l) => s + l.book.priceRupees * l.qty, 0);
+  const subtotal = lines.reduce((s, l) => s + l.book.priceRupees * l.qty, 0);
+  const pct = corridor ? CORRIDOR_DISCOUNT_PERCENT : 0;
+  const discount = Math.round((subtotal * pct) / 100);
+  const total = subtotal - discount;
   const add = (book: SiteBook) => {
     setDone(null);
     setLines((ls) => {
@@ -64,14 +71,17 @@ export default function CounterSale() {
   const onScan = async (code: string) => {
     const found = await stockService.lookup(code);
     if (found.length === 1) add(found[0]);
-    else if (found.length === 0) toast.message(`ISBN ${code} is not in the catalogue. Add it under Receive stock.`);
+    else if (found.length === 0) toast.message(`ISBN ${code} is not in the catalogue. Add it under Bill intake.`);
     else setQ(code);
   };
 
   const phoneOk = !phone || /^[6-9]\d{9}$/.test(phone);
   const sell = useMutation({
-    mutationFn: (method: PayMethod) => withToast(stockService.createSale({ items: lines.map((l) => ({ bookId: l.book.id, quantity: l.qty })), paymentMethod: method, customerPhone: phone || undefined }), 'Sale recorded'),
-    onSuccess: (s) => { setDone(s); setLines([]); setPhone(''); setUpiOpen(false); setScan(false); qc.invalidateQueries({ queryKey: ['admin-books'] }); qc.invalidateQueries({ queryKey: ['desk-summary'] }); qc.invalidateQueries({ queryKey: ['desk-sales'] }); },
+    mutationFn: (method: PayMethod) => withToast(stockService.createSale({ items: lines.map((l) => ({ bookId: l.book.id, quantity: l.qty })), paymentMethod: method, customerPhone: phone || undefined, discountPercent: pct || undefined }), 'Sale recorded'),
+    onSuccess: (s) => {
+      setDone(s); setLines([]); setPhone(''); setCorridor(false); setUpiOpen(false); setScan(false);
+      ['admin-books', 'desk-summary', 'desk-sales', 'desk-status'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+    },
     onError: () => setUpiOpen(false),
   });
 
@@ -94,7 +104,7 @@ export default function CounterSale() {
                 <span><span className="font-medium">{b.title}</span><span className="block text-sm text-muted-foreground">{b.author}{b.isbn13 ? ` · ${b.isbn13}` : ''}</span></span>
                 <span className="shrink-0 text-right"><span className="block font-semibold">{inr(b.priceRupees)}</span><span className="text-xs text-muted-foreground">{b.stockTracked ? `${b.stockOnHand ?? 0} in stock` : 'not counted'}</span></span></button></li>
             ))}
-            {results && results.length === 0 && <li className="p-3 text-muted-foreground">No match. Add it under Receive stock.</li>}
+            {results && results.length === 0 && <li className="p-3 text-muted-foreground">No match. Add it under Bill intake.</li>}
           </ul>
         )}
       </section>
@@ -102,7 +112,7 @@ export default function CounterSale() {
       <section className="space-y-4" aria-label="Sale">
         {done && (
           <div role="status" className="rounded border border-[hsl(var(--evergreen))] bg-secondary p-4">
-            <p className="text-lg font-semibold">Sale {done.saleNumber} recorded: {inr(done.totalRupees)} ({done.paymentMethod === 'CASH' ? 'cash' : 'UPI'})</p>
+            <p className="text-lg font-semibold">Sale {done.saleNumber} recorded: {inr(done.totalRupees)} ({done.paymentMethod === 'CASH' ? 'cash' : 'UPI'}){done.discountRupees ? `, ${inr(done.discountRupees)} corridor discount` : ''}</p>
             {done.receiptWhatsappUrl && <Button asChild variant="outline" className="mt-2"><a href={done.receiptWhatsappUrl} target="_blank" rel="noopener noreferrer">Send WhatsApp receipt</a></Button>}
             <Button className="ml-2 mt-2" onClick={() => setDone(null)}>New sale</Button>
           </div>
@@ -124,9 +134,19 @@ export default function CounterSale() {
             ))}
           </ul>
         )}
-        <div className="flex items-center justify-between text-xl font-semibold"><span>Total</span><span data-testid="sale-total">{inr(total)}</span></div>
+        <label className="flex min-h-[44px] items-center justify-between gap-3 rounded border bg-card px-3">
+          <span>Corridor discount ({CORRIDOR_DISCOUNT_PERCENT}% off)</span>
+          <Switch checked={corridor} onCheckedChange={setCorridor} aria-label="Corridor discount" />
+        </label>
+        <dl className="space-y-1">
+          {discount > 0 && <>
+            <div className="flex justify-between text-muted-foreground"><dt>Subtotal</dt><dd>{inr(subtotal)}</dd></div>
+            <div className="flex justify-between text-muted-foreground"><dt>Corridor discount</dt><dd>−{inr(discount)}</dd></div>
+          </>}
+          <div className="flex items-center justify-between text-xl font-semibold"><dt>Total</dt><dd data-testid="sale-total">{inr(total)}</dd></div>
+        </dl>
         <div><Label htmlFor="cs-ph">Customer WhatsApp for a receipt (optional)</Label>
-          <Input id="cs-ph" inputMode="numeric" maxLength={10} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} className={!phoneOk ? 'border-destructive' : ''} />
+          <Input id="cs-ph" inputMode="numeric" maxLength={10} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} className={!phoneOk ? 'border-destructive focus-visible:ring-destructive' : ''} />
           {!phoneOk && <p role="alert" className="mt-1 text-sm text-destructive">10 digits starting 6–9.</p>}</div>
         <div className="flex flex-wrap gap-3">
           <Button size="lg" disabled={lines.length === 0 || !phoneOk || sell.isPending} onClick={() => sell.mutate('CASH')}>Paid in cash</Button>

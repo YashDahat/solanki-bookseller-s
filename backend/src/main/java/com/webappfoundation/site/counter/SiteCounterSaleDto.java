@@ -19,6 +19,9 @@ public class SiteCounterSaleDto {
     private SiteCounterPaymentMethod paymentMethod;
     private SiteCounterSaleStatus status;
     private Integer totalRupees;
+    private Integer subtotalRupees;
+    private Integer discountPercent;
+    private Integer discountRupees;
     private String customerPhone;
     private String voidReason;
     private List<SiteCounterSaleLineDto> items;
