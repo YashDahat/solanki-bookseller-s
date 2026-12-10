@@ -44,6 +44,9 @@ export const siteService = {
   placeRequest: async (req: ReaderRequestInput) =>
     (await apiClient.post<{ order: OrderDto; request: ReaderRequest }>('/api/v1/reader-requests', req)).data,
   requestByOrder: async (orderId: number) => (await apiClient.get<ReaderRequest>(`/api/v1/reader-requests/by-order/${orderId}`)).data,
+  myRequests: async () => (await apiClient.get<ReaderRequest[]>('/api/v1/reader-requests/mine')).data,
+  postRequestMessage: async (requestId: number, body: string) =>
+    (await apiClient.post<ReaderRequest>(`/api/v1/reader-requests/${requestId}/messages`, { body })).data,
 
   suggest: async (req: { text: string; area: string }) => (await apiClient.post<SiteSuggestion>('/api/v1/suggestions', req)).data,
   mySuggestions: async () => (await apiClient.get<SiteSuggestion[]>('/api/v1/suggestions/mine')).data,

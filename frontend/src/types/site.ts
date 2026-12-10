@@ -78,11 +78,23 @@ export interface ReaderRequestInput {
   contactPhone: string; preferWhatsapp: boolean; notes?: string;
 }
 
+export type RequestMessageAuthor = 'READER' | 'ANAND';
+
+/** One message in an Ask Anand conversation (id is null for a reply made before conversations existed). */
+export interface RequestMessage { id?: number | null; author: RequestMessageAuthor; body: string; createdAt: string }
+
 export interface ReaderRequest extends ReaderRequestInput {
   id: number; orderId: number; orderNumber?: string; stageCode: string; stageLabel: string; cancellable: boolean;
   budgetLabel?: string | null; replyText?: string | null; repliedAt?: string | null; createdAt: string;
-  picks: { position: number; note?: string | null; book: SiteBook }[];
+  /** null in the reader's list view; present on the detail and admin views. */
+  picks: { position: number; note?: string | null; book: SiteBook }[] | null;
   customerName?: string | null;
+  messages: RequestMessage[];
+  /** The reader spoke last (or nobody has replied yet) and the request is still open. */
+  awaitingAnand: boolean;
+  /** Still open for new messages (not closed or withdrawn). */
+  open: boolean;
+  lastActivityAt?: string | null;
 }
 
 export interface NextStep {
