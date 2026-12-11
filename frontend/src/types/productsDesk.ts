@@ -36,8 +36,11 @@ export interface InvoiceLineInput {
   hsnCode?: string | null;
   title?: string | null;
   author?: string | null;
+  publisher?: string | null;
   quantity: number;
   mrpRupees?: number | null;
+  discountPercent?: number | null;
+  netValue?: number | null;
   genre?: string | null;
   coverImageUrl?: string | null;
 }
@@ -58,8 +61,11 @@ export interface InvoiceLine {
   hsnCode?: string | null;
   title?: string | null;
   author?: string | null;
+  publisher?: string | null;
   quantity: number;
   mrpRupees?: number | null;
+  discountPercent?: number | null;
+  netValue?: number | null;
   genre?: string | null;
   coverImageUrl?: string | null;
   matchedBookId?: number | null;
@@ -75,16 +81,22 @@ export interface PurchaseInvoice {
   supplierName?: string | null;
   billNumber?: string | null;
   billDate?: string | null;
+  distributorName?: string | null;
   sourceType?: InvoiceSource | null;
+  aiExtracted?: boolean;
   status: InvoiceStatus;
   notes?: string | null;
   lineCount: number;
   totalCopies: number;
   newBooks: number;
+  netValueTotal?: number | null;
   createdAt: string;
   committedAt?: string | null;
   lines?: InvoiceLine[] | null;
 }
+
+/** Whether Gemini bill reading is switched on (GEMINI_API_KEY set on the server). */
+export interface InvoiceAiStatus { configured: boolean; model: string }
 
 export type RestockStatus = 'DRAFT' | 'APPROVED' | 'SENT' | 'CANCELLED';
 

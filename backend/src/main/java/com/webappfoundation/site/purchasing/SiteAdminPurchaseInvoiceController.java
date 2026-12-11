@@ -16,7 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
-/** Distributor bill intake + verification + one-tap stock commit (ADMIN via /api/v1/admin/**). */
+/** Distributor bill intake + Gemini bill reading + verification + one-tap stock commit (ADMIN via /api/v1/admin/**). */
 @RestController
 @RequestMapping("/api/v1/admin/purchase-invoices")
 public class SiteAdminPurchaseInvoiceController {
@@ -37,10 +37,24 @@ public class SiteAdminPurchaseInvoiceController {
         return service.get(id);
     }
 
+    /** Is Gemini bill reading switched on (GEMINI_API_KEY set)? Never returns the key. */
+    @GetMapping("/ai-status")
+    public SiteInvoiceAiStatusDto aiStatus() {
+        return service.aiStatus();
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public SitePurchaseInvoiceDto create(@CurrentUser Integer userId, @RequestBody SitePurchaseInvoiceRequest request) {
         return service.create(userId, request);
+    }
+
+    /** Photo/PDF of a distributor bill -> Gemini -> JSON -> a DRAFT bill ready to verify. */
+    @PostMapping("/extract")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SitePurchaseInvoiceDto extract(@CurrentUser Integer userId, @RequestParam("file") MultipartFile file,
+                                          @RequestParam(value = "supplierId", required = false) Long supplierId) {
+        return service.extract(userId, file, supplierId);
     }
 
     @PutMapping("/{id:\\d+}")

@@ -17,55 +17,84 @@ import com.webappfoundation.site.common.SiteValidation;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Batch bill intake: a distributor bill is captured as a DRAFT (from pasted/scanned text, a spreadsheet or
- * barcode scans), verified line by line, then COMMITTED in one tap — existing ISBNs get copies added through
- * {@link SiteBookService#receive}, new ISBNs become stock-tracked books. All writes audited (no PII).
+ * Batch bill intake: a distributor bill is captured as a DRAFT (read from a photo/PDF by Gemini, or from
+ * pasted/scanned text, a spreadsheet or barcode scans), verified line by line, then COMMITTED in one tap —
+ * existing ISBNs get copies added through {@link SiteBookService#receive}, new ISBNs become stock-tracked books
+ * with cover art and metadata filled from Google Books / Open Library. All writes audited (no PII, no keys).
  */
 @Service
 public class SitePurchaseInvoiceService {
 
     private static final int MAX_LINES = 300;
     private static final int MAX_QTY = 500;
+    private static final int MAX_LOOKUPS = 60;
+    private static final long MAX_AI_BYTES = 10L * 1024 * 1024;
+    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+    private static final BigDecimal MAX_NET = BigDecimal.valueOf(100_000_000L);
     private static final Set<String> SOURCES = Set.of("PHOTO", "PDF", "SPREADSHEET", "TEXT", "SCAN");
+    private static final Set<String> AI_MIME = Set.of("image/jpeg", "image/png", "image/webp", "image/heic",
+            "image/heif", "application/pdf");
+    private static final List<DateTimeFormatter> BILL_DATES = List.of(
+            DateTimeFormatter.ofPattern("d/M/yyyy"), DateTimeFormatter.ofPattern("d-M-yyyy"),
+            DateTimeFormatter.ofPattern("d.M.yyyy"), DateTimeFormatter.ofPattern("d/M/yy"),
+            DateTimeFormatter.ofPattern("d-M-yy"), DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH),
+            DateTimeFormatter.ofPattern("d-MMM-yy", Locale.ENGLISH));
 
     private final SitePurchaseInvoiceRepository repository;
     private final SitePurchaseInvoiceLineRepository lineRepository;
     private final SiteBookRepository bookRepository;
     private final SiteBookService bookService;
     private final SiteSupplierService supplierService;
+    private final SiteSupplierRepository supplierRepository;
     private final SiteBookSupplierRepository bookSupplierRepository;
     private final AuditService auditService;
     private final SpreadsheetParser spreadsheetParser;
+    private final SiteGeminiInvoiceExtractor extractor;
+    private final SiteBookMetadataLookup metadataLookup;
+    private final TransactionTemplate transactionTemplate;
 
     public SitePurchaseInvoiceService(SitePurchaseInvoiceRepository repository,
                                       SitePurchaseInvoiceLineRepository lineRepository,
                                       SiteBookRepository bookRepository, SiteBookService bookService,
                                       SiteSupplierService supplierService,
+                                      SiteSupplierRepository supplierRepository,
                                       SiteBookSupplierRepository bookSupplierRepository,
-                                      AuditService auditService, SpreadsheetParser spreadsheetParser) {
+                                      AuditService auditService, SpreadsheetParser spreadsheetParser,
+                                      SiteGeminiInvoiceExtractor extractor, SiteBookMetadataLookup metadataLookup,
+                                      TransactionTemplate transactionTemplate) {
         this.repository = repository;
         this.lineRepository = lineRepository;
         this.bookRepository = bookRepository;
         this.bookService = bookService;
         this.supplierService = supplierService;
+        this.supplierRepository = supplierRepository;
         this.bookSupplierRepository = bookSupplierRepository;
         this.auditService = auditService;
         this.spreadsheetParser = spreadsheetParser;
+        this.extractor = extractor;
+        this.metadataLookup = metadataLookup;
+        this.transactionTemplate = transactionTemplate;
     }
 
     public List<SitePurchaseInvoiceDto> list() {
@@ -85,19 +114,95 @@ public class SitePurchaseInvoiceService {
         return repository.countByStatus(SitePurchaseInvoiceStatus.DRAFT);
     }
 
+    public SiteInvoiceAiStatusDto aiStatus() {
+        return new SiteInvoiceAiStatusDto(extractor.configured(), extractor.model());
+    }
+
     @Transactional
     public SitePurchaseInvoiceDto create(Integer userId, SitePurchaseInvoiceRequest req) {
-        List<SitePurchaseInvoiceLine> lines = draftLines(req);
-        Instant now = Instant.now();
-        SitePurchaseInvoice inv = SitePurchaseInvoice.builder()
-                .status(SitePurchaseInvoiceStatus.DRAFT).createdAt(now).createdByUserId(userId).build();
-        applyHeader(inv, req, now);
-        SitePurchaseInvoice saved = repository.save(inv);
-        for (SitePurchaseInvoiceLine l : lines) l.setInvoiceId(saved.getId());
-        List<SitePurchaseInvoiceLine> savedLines = lineRepository.saveAll(lines);
-        auditService.record("SITE_PURCHASE_INVOICE_DRAFTED", "SUCCESS", "SITE_PURCHASE_INVOICE",
-                String.valueOf(saved.getId()), "source=" + saved.getSourceType() + " lines=" + savedLines.size());
-        return toDto(saved, savedLines, true);
+        return createDraft(userId, req, null, false);
+    }
+
+    /**
+     * Gemini intake: photo/PDF -> Gemini -> JSON -> a DRAFT bill on the verification desk. New ISBNs are enriched
+     * with title/author/publisher/cover from Google Books / Open Library. Nothing touches stock until commit.
+     * Deliberately not one long transaction: the model call and lookups run first, then the draft is saved atomically.
+     */
+    public SitePurchaseInvoiceDto extract(Integer userId, MultipartFile file, Long supplierId) {
+        if (file == null || file.isEmpty()) throw bad("Choose a photo or PDF of the bill");
+        if (file.getSize() > MAX_AI_BYTES) throw bad("The bill file is over 10 MB. Take a smaller photo or export the PDF again.");
+        String mime = mimeOf(file);
+        if (!AI_MIME.contains(mime)) throw bad("The bill must be a JPG, PNG, WebP or HEIC photo, or a PDF");
+        if (supplierId != null) supplierService.find(supplierId);
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw bad("Could not read the uploaded file");
+        }
+
+        SiteExtractedInvoice ex = extractor.extract(bytes, mime);
+        List<SiteExtractedInvoiceLine> rows = ex.getLines() == null ? List.of() : ex.getLines();
+        List<SitePurchaseInvoiceLineInput> inputs = new ArrayList<>();
+        List<Integer> qtyFixed = new ArrayList<>();
+        int skipped = 0;
+        for (SiteExtractedInvoiceLine l : rows) {
+            if (l == null) continue;
+            String raw = l.getIsbn13() == null ? null : l.getIsbn13().replaceAll("[^0-9Xx]", "").toUpperCase(Locale.ROOT);
+            if (raw != null && raw.isEmpty()) raw = null;
+            String isbn = raw == null ? null : SiteValidation.toIsbn13(raw);
+            String title = truncate(SiteValidation.trimToNull(l.getTitle()), 200);
+            if (isbn == null && raw == null && title == null) {
+                skipped++;
+                continue;
+            }
+            if (inputs.size() >= MAX_LINES) {
+                skipped++;
+                continue;
+            }
+            Integer qty = l.getQuantity();
+            if (qty == null || qty < 1 || qty > MAX_QTY) {
+                qtyFixed.add(inputs.size() + 1);
+                qty = qty == null || qty < 1 ? 1 : MAX_QTY;
+            }
+            SitePurchaseInvoiceLineInput in = new SitePurchaseInvoiceLineInput();
+            in.setIsbn(isbn != null ? isbn : (raw == null ? null : truncate(raw, 13)));
+            in.setTitle(title);
+            in.setAuthor(truncate(SiteValidation.trimToNull(l.getAuthor()), 120));
+            in.setPublisher(truncate(SiteValidation.trimToNull(l.getPublisher()), 120));
+            in.setHsnCode(truncate(SiteValidation.trimToNull(l.getHsnCode()), 12));
+            in.setQuantity(qty);
+            in.setMrpRupees(rupees(l.getUnitMrp()));
+            in.setDiscountPercent(percent(l.getDiscountPercent()));
+            in.setNetValue(money(l.getNetValue()));
+            inputs.add(in);
+        }
+        if (inputs.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "No book lines could be read from this bill. Try a sharper, straight-on photo, or type the lines in.");
+        }
+        int enriched = enrich(inputs);
+
+        SitePurchaseInvoiceRequest req = new SitePurchaseInvoiceRequest();
+        req.setSupplierId(supplierId != null ? supplierId : matchSupplier(ex.getDistributorName()));
+        req.setBillNumber(truncate(SiteValidation.trimToNull(ex.getInvoiceNo()), 40));
+        LocalDate date = billDate(ex.getInvoiceDate());
+        req.setBillDate(date == null ? null : date.toString());
+        req.setSourceType("application/pdf".equals(mime) ? "PDF" : "PHOTO");
+        StringBuilder notes = new StringBuilder("Read by Gemini");
+        if (file.getOriginalFilename() != null) notes.append(" from ").append(truncate(file.getOriginalFilename(), 80));
+        if (!qtyFixed.isEmpty()) notes.append(". Check quantity on line ").append(joinNums(qtyFixed));
+        if (skipped > 0) notes.append(". ").append(skipped).append(" unreadable row").append(skipped == 1 ? "" : "s").append(" skipped");
+        req.setNotes(truncate(notes.toString(), 280));
+        req.setLines(inputs);
+
+        String distributor = truncate(SiteValidation.trimToNull(ex.getDistributorName()), 120);
+        SitePurchaseInvoiceDto dto = transactionTemplate.execute(s -> createDraft(userId, req, distributor, true));
+        auditService.record("SITE_PURCHASE_INVOICE_AI_EXTRACTED", "SUCCESS", "SITE_PURCHASE_INVOICE",
+                dto == null ? null : String.valueOf(dto.getId()),
+                "model=" + extractor.model() + " lines=" + inputs.size() + " skipped=" + skipped + " enriched=" + enriched
+                        + " qtyFixed=" + qtyFixed.size());
+        return dto;
     }
 
     @Transactional
@@ -124,12 +229,28 @@ public class SitePurchaseInvoiceService {
         return toDto(saved, lineRepository.findByInvoiceIdOrderByLineNoAsc(id), true);
     }
 
-    /** One-tap stock commit: all lines or nothing. */
+    /** One-tap stock commit: all lines or nothing. New books missing details are enriched first. */
     @Transactional
     public SitePurchaseInvoiceDto commit(Long id) {
         SitePurchaseInvoice inv = requireDraft(id);
         List<SitePurchaseInvoiceLine> lines = lineRepository.findByInvoiceIdOrderByLineNoAsc(id);
         if (lines.isEmpty()) throw bad("This bill has no lines to add");
+        int lookups = 0;
+        for (SitePurchaseInvoiceLine l : lines) {
+            String isbn = SiteValidation.toIsbn13(l.getIsbn13());
+            if (isbn == null || lookups >= MAX_LOOKUPS) continue;
+            boolean incomplete = SiteValidation.trimToNull(l.getTitle()) == null
+                    || SiteValidation.trimToNull(l.getAuthor()) == null
+                    || SiteValidation.trimToNull(l.getCoverImageUrl()) == null;
+            if (!incomplete || bookRepository.findFirstByIsbn13(isbn).isPresent()) continue;
+            lookups++;
+            metadataLookup.find(isbn).ifPresent(m -> {
+                if (SiteValidation.trimToNull(l.getTitle()) == null) l.setTitle(m.title());
+                if (SiteValidation.trimToNull(l.getAuthor()) == null) l.setAuthor(m.author());
+                if (SiteValidation.trimToNull(l.getPublisher()) == null) l.setPublisher(m.publisher());
+                if (SiteValidation.trimToNull(l.getCoverImageUrl()) == null) l.setCoverImageUrl(m.coverUrl());
+            });
+        }
         List<String> errors = new ArrayList<>();
         for (SitePurchaseInvoiceLine l : lines) {
             String isbn = SiteValidation.toIsbn13(l.getIsbn13());
@@ -198,13 +319,14 @@ public class SitePurchaseInvoiceService {
         inv.setUpdatedAt(now);
         SitePurchaseInvoice saved = repository.save(inv);
         auditService.record("SITE_PURCHASE_INVOICE_COMMITTED", "SUCCESS", "SITE_PURCHASE_INVOICE", String.valueOf(id),
-                "lines=" + lines.size() + " copies=" + copies + " addedTo=" + added + " newBooks=" + created);
+                "lines=" + lines.size() + " copies=" + copies + " addedTo=" + added + " newBooks=" + created
+                        + " enrichedAtCommit=" + lookups);
         return toDto(saved, lines, true);
     }
 
     /**
-     * Columns: isbn (or isbn13), title, author, quantity (or qty), mrp, hsn, genre. Every valid row goes into ONE new
-     * DRAFT bill for verification on the desk (nothing touches stock until it is committed).
+     * Columns: isbn (or isbn13), title, author, publisher, quantity (or qty), mrp, discount, net, hsn, genre. Every valid
+     * row goes into ONE new DRAFT bill for verification on the desk (nothing touches stock until it is committed).
      */
     @Transactional
     public BulkUploadResult bulkImport(Integer userId, MultipartFile file) {
@@ -218,12 +340,17 @@ public class SitePurchaseInvoiceService {
             in.setIsbn(first(row, "isbn", "isbn13"));
             in.setTitle(row.get("title"));
             in.setAuthor(row.get("author"));
+            in.setPublisher(row.get("publisher"));
             in.setHsnCode(first(row, "hsn", "hsncode"));
             in.setGenre(row.get("genre"));
             String qtyRaw = first(row, "quantity", "qty");
             in.setQuantity(qtyRaw == null ? null : SiteValidation.parseInt(qtyRaw));
             String mrpRaw = first(row, "mrp", "mrprupees");
-            in.setMrpRupees(mrpRaw == null ? null : SiteValidation.parseInt(mrpRaw));
+            in.setMrpRupees(mrpRaw == null ? null : rupees(decimal(mrpRaw)));
+            String discRaw = first(row, "discount", "disc", "discountpercent");
+            in.setDiscountPercent(discRaw == null ? null : decimal(discRaw));
+            String netRaw = first(row, "net", "netvalue", "netamount");
+            in.setNetValue(netRaw == null ? null : decimal(netRaw));
             String err = lineError(in);
             if (err != null) {
                 result.addError(rowNum, err);
@@ -247,6 +374,66 @@ public class SitePurchaseInvoiceService {
     }
 
     // ── Helpers ──
+
+    private SitePurchaseInvoiceDto createDraft(Integer userId, SitePurchaseInvoiceRequest req, String distributorName,
+                                               boolean aiExtracted) {
+        List<SitePurchaseInvoiceLine> lines = draftLines(req);
+        Instant now = Instant.now();
+        SitePurchaseInvoice inv = SitePurchaseInvoice.builder()
+                .status(SitePurchaseInvoiceStatus.DRAFT).createdAt(now).createdByUserId(userId)
+                .distributorName(distributorName).aiExtracted(aiExtracted).build();
+        applyHeader(inv, req, now);
+        SitePurchaseInvoice saved = repository.save(inv);
+        for (SitePurchaseInvoiceLine l : lines) l.setInvoiceId(saved.getId());
+        List<SitePurchaseInvoiceLine> savedLines = lineRepository.saveAll(lines);
+        auditService.record("SITE_PURCHASE_INVOICE_DRAFTED", "SUCCESS", "SITE_PURCHASE_INVOICE",
+                String.valueOf(saved.getId()), "source=" + saved.getSourceType() + " lines=" + savedLines.size()
+                        + (aiExtracted ? " ai=true" : ""));
+        return toDto(saved, savedLines, true);
+    }
+
+    /** Fills title/author/publisher/cover for lines whose ISBN is not in the catalogue yet. Returns lines filled. */
+    private int enrich(List<SitePurchaseInvoiceLineInput> inputs) {
+        int lookups = 0;
+        int filled = 0;
+        for (SitePurchaseInvoiceLineInput in : inputs) {
+            if (lookups >= MAX_LOOKUPS) break;
+            String isbn = SiteValidation.toIsbn13(in.getIsbn());
+            if (isbn == null) continue;
+            boolean incomplete = in.getTitle() == null || in.getAuthor() == null || in.getCoverImageUrl() == null
+                    || in.getPublisher() == null;
+            if (!incomplete || bookRepository.findFirstByIsbn13(isbn).isPresent()) continue;
+            lookups++;
+            Optional<SiteBookMeta> meta = metadataLookup.find(isbn);
+            if (meta.isEmpty()) continue;
+            SiteBookMeta m = meta.get();
+            if (in.getTitle() == null) in.setTitle(m.title());
+            if (in.getAuthor() == null) in.setAuthor(m.author());
+            if (in.getPublisher() == null) in.setPublisher(m.publisher());
+            if (in.getCoverImageUrl() == null) in.setCoverImageUrl(m.coverUrl());
+            filled++;
+        }
+        return filled;
+    }
+
+    /** Picks the supplier the bill came from: exact name, or the IBD supplier for an India Book Distributors bill. */
+    private Long matchSupplier(String distributorName) {
+        String d = SiteValidation.trimToNull(distributorName);
+        if (d == null) return null;
+        Optional<SiteSupplier> exact = supplierRepository.findFirstBySupplierNameIgnoreCase(d);
+        if (exact.isPresent()) return exact.get().getId();
+        String lower = d.toLowerCase(Locale.ROOT);
+        boolean ibd = lower.contains("india book") || lower.matches(".*\\bibd\\b.*");
+        if (!ibd) return null;
+        return supplierRepository.findAllByOrderBySupplierNameAsc().stream()
+                .filter(s -> s.getSupplierName() != null)
+                .filter(s -> {
+                    String n = s.getSupplierName().toLowerCase(Locale.ROOT);
+                    return n.contains("india book") || n.matches(".*\\bibd\\b.*");
+                })
+                .map(SiteSupplier::getId)
+                .findFirst().orElse(null);
+    }
 
     private List<SitePurchaseInvoiceLine> draftLines(SitePurchaseInvoiceRequest req) {
         if (req == null) throw bad("Bill details are required");
@@ -272,8 +459,11 @@ public class SitePurchaseInvoiceService {
                     .hsnCode(truncate(SiteValidation.trimToNull(l.getHsnCode()), 12))
                     .title(truncate(SiteValidation.trimToNull(l.getTitle()), 200))
                     .author(truncate(SiteValidation.trimToNull(l.getAuthor()), 120))
+                    .publisher(truncate(SiteValidation.trimToNull(l.getPublisher()), 120))
                     .quantity(l.getQuantity())
                     .mrpRupees(l.getMrpRupees())
+                    .discountPercent(l.getDiscountPercent() == null ? null : l.getDiscountPercent().setScale(2, RoundingMode.HALF_UP))
+                    .netValue(l.getNetValue() == null ? null : l.getNetValue().setScale(2, RoundingMode.HALF_UP))
                     .genreCode(parseGenre(l.getGenre()).name())
                     .coverImageUrl(truncate(SiteValidation.trimToNull(l.getCoverImageUrl()), 500))
                     .build());
@@ -293,6 +483,13 @@ public class SitePurchaseInvoiceService {
         }
         if (l.getMrpRupees() != null && (l.getMrpRupees() < 0 || l.getMrpRupees() > 200000)) {
             return "MRP must be between ₹0 and ₹2,00,000";
+        }
+        if (l.getDiscountPercent() != null
+                && (l.getDiscountPercent().signum() < 0 || l.getDiscountPercent().compareTo(HUNDRED) > 0)) {
+            return "discount must be between 0 and 100 percent";
+        }
+        if (l.getNetValue() != null && (l.getNetValue().signum() < 0 || l.getNetValue().compareTo(MAX_NET) > 0)) {
+            return "net value must be between ₹0 and ₹10,00,00,000";
         }
         return null;
     }
@@ -327,10 +524,12 @@ public class SitePurchaseInvoiceService {
         SiteSupplier supplier = supplierService.findOrNull(inv.getSupplierId());
         int copies = 0;
         int newBooks = 0;
+        BigDecimal net = null;
         List<SitePurchaseInvoiceLineDto> dtoLines = new ArrayList<>();
         Map<String, SiteBook> cache = new HashMap<>();
         for (SitePurchaseInvoiceLine l : lines) {
             copies += l.getQuantity() == null ? 0 : l.getQuantity();
+            if (l.getNetValue() != null) net = net == null ? l.getNetValue() : net.add(l.getNetValue());
             SiteBook match = null;
             if (inv.getStatus() == SitePurchaseInvoiceStatus.DRAFT) {
                 String isbn = SiteValidation.toIsbn13(l.getIsbn13());
@@ -344,7 +543,9 @@ public class SitePurchaseInvoiceService {
             if (!withLines) continue;
             dtoLines.add(SitePurchaseInvoiceLineDto.builder()
                     .id(l.getId()).lineNo(l.getLineNo()).isbn13(l.getIsbn13()).hsnCode(l.getHsnCode())
-                    .title(l.getTitle()).author(l.getAuthor()).quantity(l.getQuantity()).mrpRupees(l.getMrpRupees())
+                    .title(l.getTitle()).author(l.getAuthor()).publisher(l.getPublisher())
+                    .quantity(l.getQuantity()).mrpRupees(l.getMrpRupees())
+                    .discountPercent(l.getDiscountPercent()).netValue(l.getNetValue())
                     .genre(l.getGenreCode()).coverImageUrl(l.getCoverImageUrl())
                     .matchedBookId(match == null ? null : match.getId())
                     .matchedTitle(match == null ? null : match.getTitle())
@@ -355,9 +556,13 @@ public class SitePurchaseInvoiceService {
         return SitePurchaseInvoiceDto.builder()
                 .id(inv.getId()).supplierId(inv.getSupplierId())
                 .supplierName(supplier == null ? null : supplier.getSupplierName())
-                .billNumber(inv.getBillNumber()).billDate(inv.getBillDate()).sourceType(inv.getSourceType())
+                .billNumber(inv.getBillNumber()).billDate(inv.getBillDate())
+                .distributorName(inv.getDistributorName())
+                .sourceType(inv.getSourceType())
+                .aiExtracted(Boolean.TRUE.equals(inv.getAiExtracted()))
                 .status(inv.getStatus()).notes(inv.getNotes())
                 .lineCount(lines.size()).totalCopies(copies).newBooks(newBooks)
+                .netValueTotal(net)
                 .createdAt(inv.getCreatedAt()).committedAt(inv.getCommittedAt())
                 .lines(withLines ? dtoLines : null)
                 .build();
@@ -373,6 +578,71 @@ public class SitePurchaseInvoiceService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This bill is already " + inv.getStatus().name().toLowerCase(Locale.ROOT));
         }
         return inv;
+    }
+
+    private static String mimeOf(MultipartFile file) {
+        String ct = file.getContentType() == null ? "" : file.getContentType().toLowerCase(Locale.ROOT).trim();
+        if (ct.equals("image/jpg")) ct = "image/jpeg";
+        if (AI_MIME.contains(ct)) return ct;
+        String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".pdf")) return "application/pdf";
+        if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+        if (name.endsWith(".png")) return "image/png";
+        if (name.endsWith(".webp")) return "image/webp";
+        if (name.endsWith(".heic")) return "image/heic";
+        if (name.endsWith(".heif")) return "image/heif";
+        return ct;
+    }
+
+    private static LocalDate billDate(String raw) {
+        String d = SiteValidation.trimToNull(raw);
+        if (d == null) return null;
+        LocalDate parsed = null;
+        try {
+            parsed = LocalDate.parse(d);
+        } catch (DateTimeParseException e) {
+            for (DateTimeFormatter f : BILL_DATES) {
+                try {
+                    parsed = LocalDate.parse(d, f);
+                    break;
+                } catch (DateTimeParseException ignored) {
+                    // try the next layout
+                }
+            }
+        }
+        if (parsed == null || parsed.isAfter(LocalDate.now().plusDays(1)) || parsed.getYear() < 2000) return null;
+        return parsed;
+    }
+
+    private static Integer rupees(BigDecimal v) {
+        if (v == null) return null;
+        BigDecimal r = v.setScale(0, RoundingMode.HALF_UP);
+        if (r.signum() < 0 || r.compareTo(BigDecimal.valueOf(200000)) > 0) return null;
+        return r.intValue();
+    }
+
+    private static BigDecimal percent(BigDecimal v) {
+        if (v == null || v.signum() < 0 || v.compareTo(HUNDRED) > 0) return null;
+        return v.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal money(BigDecimal v) {
+        if (v == null || v.signum() < 0 || v.compareTo(MAX_NET) > 0) return null;
+        return v.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal decimal(String raw) {
+        String s = raw == null ? "" : raw.replaceAll("[^0-9.\\-]", "");
+        if (s.isEmpty()) return null;
+        try {
+            return new BigDecimal(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String joinNums(List<Integer> nums) {
+        return nums.stream().limit(10).map(String::valueOf).collect(Collectors.joining(", "));
     }
 
     private static SiteBookGenre parseGenre(String raw) {

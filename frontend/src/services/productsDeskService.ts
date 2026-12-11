@@ -1,7 +1,7 @@
 import apiClient from '@/api/client';
 import type { BulkUploadResult } from '@/types/bulkUpload';
 import type {
-  DeskStatus, InvoiceInput, PurchaseInvoice, RestockOrder, Supplier, SupplierAssignment, SupplierInput,
+  DeskStatus, InvoiceAiStatus, InvoiceInput, PurchaseInvoice, RestockOrder, Supplier, SupplierAssignment, SupplierInput,
 } from '@/types/productsDesk';
 
 const upload = async (url: string, file: File): Promise<BulkUploadResult> => {
@@ -25,6 +25,17 @@ export const productsDeskService = {
 
   invoices: async () => (await apiClient.get<PurchaseInvoice[]>('/api/v1/admin/purchase-invoices')).data,
   invoice: async (id: number) => (await apiClient.get<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}`)).data,
+  invoiceAiStatus: async () => (await apiClient.get<InvoiceAiStatus>('/api/v1/admin/purchase-invoices/ai-status')).data,
+  /** Photo/PDF of the bill -> Gemini -> a draft bill with lines filled in (new titles enriched with covers). */
+  extractInvoice: async (file: File, supplierId?: number | null) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (supplierId) form.append('supplierId', String(supplierId));
+    const { data } = await apiClient.post<PurchaseInvoice>('/api/v1/admin/purchase-invoices/extract', form, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180000,
+    });
+    return data;
+  },
   createInvoice: async (b: InvoiceInput) => (await apiClient.post<PurchaseInvoice>('/api/v1/admin/purchase-invoices', b)).data,
   updateInvoice: async (id: number, b: InvoiceInput) => (await apiClient.put<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}`, b)).data,
   commitInvoice: async (id: number) => (await apiClient.post<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}/commit`)).data,

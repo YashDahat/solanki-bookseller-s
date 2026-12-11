@@ -12,4 +12,6 @@ public interface SiteCounterSaleRepository extends JpaRepository<SiteCounterSale
     long countBySaleNumberStartingWith(String prefix);
 
     boolean existsBySaleNumber(String saleNumber);
+
+    boolean existsByGatewayOrderId(String gatewayOrderId);
 }
