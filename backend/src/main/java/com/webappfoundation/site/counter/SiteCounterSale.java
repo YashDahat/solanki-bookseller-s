@@ -65,6 +65,13 @@ public class SiteCounterSale {
     @Column(name = "customer_phone", length = 10)
     private String customerPhone;
 
+    /** Razorpay order this sale was paid with (RAZORPAY sales only; one sale per gateway order). */
+    @Column(name = "gateway_order_id", length = 64)
+    private String gatewayOrderId;
+
+    @Column(name = "gateway_payment_id", length = 64)
+    private String gatewayPaymentId;
+
     @Column(name = "void_reason", length = 200)
     private String voidReason;
 

@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { withToast } from '@/lib/apiToast';
 import { inr } from '@/lib/format';
 import { stockService } from '@/services/stockService';
-import type { CounterSale } from '@/types/siteStock';
+import { PAY_LABEL, type CounterSale } from '@/types/siteStock';
 import '@/types/siteStock';
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -33,7 +33,7 @@ export default function EndOfDay() {
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {card('Sales', String(sum.salesCount))}{card('Books sold', String(sum.booksSold))}{card('Total', inr(sum.totalRupees))}
-            {card('Cash / UPI', `${inr(sum.cashRupees)} / ${inr(sum.upiRupees)}`)}
+            {card('Cash / UPI / Razorpay', `${inr(sum.cashRupees)} / ${inr(sum.upiRupees)} / ${inr(sum.razorpayRupees ?? 0)}`)}
           </div>
           <div className="grid gap-6 lg:grid-cols-2">
             <section><h2 className="mb-2 text-lg font-semibold">Top books</h2>{sum.topBooks.length === 0 ? <p className="text-muted-foreground">No sales yet.</p> : <ul className="divide-y rounded border bg-card">{sum.topBooks.map((b) => <li key={b.title} className="flex justify-between p-3"><span>{b.title}</span><span>{b.quantity}</span></li>)}</ul>}</section>
@@ -45,7 +45,7 @@ export default function EndOfDay() {
         {(sales ?? []).length === 0 ? <p className="text-muted-foreground">No counter sales on this day.</p> : (
           <ul className="divide-y rounded border bg-card">{(sales ?? []).map((s) => (
             <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
-              <span><span className="font-medium">{s.saleNumber}</span> <span className="text-sm text-muted-foreground">{new Date(s.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })} · {s.paymentMethod === 'CASH' ? 'cash' : 'UPI'} · {s.items.map((i) => `${i.title} ×${i.quantity}`).join(', ')}</span></span>
+              <span><span className="font-medium">{s.saleNumber}</span> <span className="text-sm text-muted-foreground">{new Date(s.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })} · {PAY_LABEL[s.paymentMethod] ?? s.paymentMethod} · {s.items.map((i) => `${i.title} ×${i.quantity}`).join(', ')}</span></span>
               <span className="flex items-center gap-3">{s.status === 'VOIDED' ? <span className="text-sm text-destructive">Voided</span> : <span className="font-semibold">{inr(s.totalRupees)}</span>}
                 {s.status === 'COMPLETED' && <Button size="sm" variant="outline" onClick={() => { setTarget(s); setReason(''); }}>Void</Button>}</span>
             </li>))}</ul>
@@ -53,7 +53,9 @@ export default function EndOfDay() {
       </section>
       <Dialog open={target != null} onOpenChange={(o) => !o && setTarget(null)}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Void {target?.saleNumber}?</DialogTitle><DialogDescription>The copies go back into stock. Refund the customer yourself if they already paid.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Void {target?.saleNumber}?</DialogTitle><DialogDescription>{target?.paymentMethod === 'RAZORPAY'
+            ? `The copies go back into stock. Refund the customer from the Razorpay dashboard (payment ${target?.gatewayPaymentId ?? ''}).`
+            : 'The copies go back into stock. Refund the customer yourself if they already paid.'}</DialogDescription></DialogHeader>
           <Label htmlFor="void-r">Reason</Label><Input id="void-r" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
           <DialogFooter><Button variant="outline" onClick={() => setTarget(null)}>Keep sale</Button><Button variant="destructive" disabled={!reasonOk || voidIt.isPending} onClick={() => voidIt.mutate()}>{voidIt.isPending ? 'Voiding...' : 'Void sale'}</Button></DialogFooter>
         </DialogContent>

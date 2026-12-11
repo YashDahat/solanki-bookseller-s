@@ -15,18 +15,37 @@ declare module '@/types/site' {
   }
 }
 
-export type PayMethod = 'CASH' | 'UPI';
+export type PayMethod = 'CASH' | 'UPI' | 'RAZORPAY';
+
+export const PAY_LABEL: Record<PayMethod, string> = { CASH: 'cash', UPI: 'UPI', RAZORPAY: 'Razorpay' };
 
 export interface CounterSale {
   id: number; saleNumber: string; createdAt: string; paymentMethod: PayMethod; status: 'COMPLETED' | 'VOIDED';
   totalRupees: number; subtotalRupees?: number | null; discountPercent?: number | null; discountRupees?: number | null;
-  customerPhone?: string | null; voidReason?: string | null;
+  customerPhone?: string | null; gatewayPaymentId?: string | null; voidReason?: string | null;
   items: { bookId: number; title: string; quantity: number; unitPriceRupees: number }[];
   receiptWhatsappUrl?: string | null;
 }
 
+export interface CounterSaleInput {
+  items: { bookId: number; quantity: number }[];
+  paymentMethod: PayMethod;
+  customerPhone?: string;
+  discountPercent?: number;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  gatewaySignature?: string;
+}
+
+/** Razorpay order opened server-side for the counter cart (amount in paise, priced from the DB). */
+export interface CounterRazorpayOrder {
+  gatewayOrderId: string; keyId: string; amount: number; currency: string;
+  totalRupees: number; subtotalRupees: number; discountRupees: number; demo: boolean;
+}
+
 export interface SalesSummary {
   date: string; salesCount: number; booksSold: number; totalRupees: number; cashRupees: number; upiRupees: number; voidedCount: number;
+  razorpayRupees?: number;
   discountRupees?: number;
   topBooks: { title: string; quantity: number }[]; lowStock: SiteBook[];
 }

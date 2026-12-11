@@ -31,6 +31,12 @@ public class SiteAdminCounterSaleController {
         return service.create(userId, request);
     }
 
+    /** Opens a Razorpay order for the cart (amount priced server-side); the sale is recorded after checkout. */
+    @PostMapping("/razorpay-order")
+    public SiteCounterRazorpayOrderDto razorpayOrder(@RequestBody SiteCounterSaleRequest request) {
+        return service.openRazorpayOrder(request);
+    }
+
     @PostMapping("/{id}/void")
     public SiteCounterSaleDto voidSale(@PathVariable Long id, @RequestBody SiteCounterVoidRequest request) {
         return service.voidSale(id, request);

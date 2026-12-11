@@ -11,6 +11,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
+
 /** One title on a distributor bill. */
 @Data
 @Builder
@@ -42,11 +44,22 @@ public class SitePurchaseInvoiceLine {
     @Column(name = "author", length = 120)
     private String author;
 
+    @Column(name = "publisher_name", length = 120)
+    private String publisher;
+
     @Column(name = "quantity", nullable = false)
     private Integer quantity;
 
     @Column(name = "mrp_rupees")
     private Integer mrpRupees;
+
+    /** Distributor trade discount on this row, 0-100. */
+    @Column(name = "discount_percent", precision = 5, scale = 2)
+    private BigDecimal discountPercent;
+
+    /** Net amount for the row as printed on the bill (INR). */
+    @Column(name = "net_value_rupees", precision = 12, scale = 2)
+    private BigDecimal netValue;
 
     /** SiteBookGenre name for a brand-new book (defaults to BESTSELLERS). */
     @Column(name = "genre_code", length = 40)

@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
+
 @Data
 @Builder
 @NoArgsConstructor
@@ -16,8 +18,11 @@ public class SitePurchaseInvoiceLineDto {
     private String hsnCode;
     private String title;
     private String author;
+    private String publisher;
     private Integer quantity;
     private Integer mrpRupees;
+    private BigDecimal discountPercent;
+    private BigDecimal netValue;
     private String genre;
     private String coverImageUrl;
     /** Catalogue book this ISBN already matches (null = will be created on commit). */

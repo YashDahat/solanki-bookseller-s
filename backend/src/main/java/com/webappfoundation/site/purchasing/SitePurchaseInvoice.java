@@ -38,9 +38,17 @@ public class SitePurchaseInvoice {
     @Column(name = "bill_date")
     private LocalDate billDate;
 
+    /** Seller name as printed on the bill header (filled by the Gemini reader). */
+    @Column(name = "distributor_name", length = 120)
+    private String distributorName;
+
     /** PHOTO | PDF | SPREADSHEET | TEXT | SCAN — how the lines were captured. */
     @Column(name = "source_type", length = 20)
     private String sourceType;
+
+    /** True when the lines were read from the bill by Gemini. */
+    @Column(name = "ai_extracted")
+    private Boolean aiExtracted;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "invoice_status", nullable = false, length = 12)

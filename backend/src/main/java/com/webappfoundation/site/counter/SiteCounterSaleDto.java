@@ -23,6 +23,8 @@ public class SiteCounterSaleDto {
     private Integer discountPercent;
     private Integer discountRupees;
     private String customerPhone;
+    /** Razorpay payment id for RAZORPAY sales (for refunds from the Razorpay dashboard). */
+    private String gatewayPaymentId;
     private String voidReason;
     private List<SiteCounterSaleLineDto> items;
     private String receiptWhatsappUrl;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Camera, Minus, Plus, Trash2 } from 'lucide-react';
+import { Camera, CreditCard, Minus, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import BarcodeScanner from '@/components/site/BarcodeScanner';
@@ -11,16 +11,24 @@ import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { withToast } from '@/lib/apiToast';
 import { inr } from '@/lib/format';
+import { loadRazorpay, openRazorpay, type RazorpayResult } from '@/lib/razorpay';
 import { CORRIDOR_DISCOUNT_PERCENT } from '@/config/productsDesk';
 import { siteService } from '@/services/siteService';
 import { stockService } from '@/services/stockService';
 import type { SiteBook } from '@/types/site';
-import type { CounterSale as Sale, PayMethod } from '@/types/siteStock';
+import { PAY_LABEL, type CounterSale as Sale, type PayMethod } from '@/types/siteStock';
 import '@/types/siteStock';
 
 interface Line { book: SiteBook; qty: number }
 
-/** Camera counter checkout: scan ISBNs, apply the corridor discount, take cash or UPI (QR), stock comes off on completion. */
+/** A Razorpay step that stopped before any request failed (SDK not loaded, customer closed the modal). */
+class PayStopped extends Error {}
+
+/**
+ * Camera counter checkout: scan ISBNs, apply the corridor discount, then take cash, UPI (QR, staff-confirmed) or
+ * card/UPI through Razorpay (server-priced order, signature verified before the sale is recorded). Stock comes off
+ * on completion.
+ */
 export default function CounterSale() {
   const qc = useQueryClient();
   const [q, setQ] = useState('');
@@ -76,14 +84,43 @@ export default function CounterSale() {
   };
 
   const phoneOk = !phone || /^[6-9]\d{9}$/.test(phone);
+  const items = () => lines.map((l) => ({ bookId: l.book.id, quantity: l.qty }));
+  const finish = (s: Sale) => {
+    setDone(s); setLines([]); setPhone(''); setCorridor(false); setUpiOpen(false); setScan(false);
+    ['admin-books', 'desk-summary', 'desk-sales', 'desk-status'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+  };
   const sell = useMutation({
-    mutationFn: (method: PayMethod) => withToast(stockService.createSale({ items: lines.map((l) => ({ bookId: l.book.id, quantity: l.qty })), paymentMethod: method, customerPhone: phone || undefined, discountPercent: pct || undefined }), 'Sale recorded'),
-    onSuccess: (s) => {
-      setDone(s); setLines([]); setPhone(''); setCorridor(false); setUpiOpen(false); setScan(false);
-      ['admin-books', 'desk-summary', 'desk-sales', 'desk-status'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
-    },
+    mutationFn: (method: PayMethod) => withToast(stockService.createSale({ items: items(), paymentMethod: method, customerPhone: phone || undefined, discountPercent: pct || undefined }), 'Sale recorded'),
+    onSuccess: finish,
     onError: () => setUpiOpen(false),
   });
+
+  // Razorpay: the server opens the order at its own price, the customer pays in the hosted checkout, the server
+  // verifies the signature and amount, and only then records the sale and takes the stock off.
+  const payOnline = useMutation({
+    mutationFn: async () => {
+      const cart = items();
+      const order = await stockService.razorpayOrder({ items: cart, discountPercent: pct || undefined });
+      let paid: RazorpayResult;
+      if (order.demo) {
+        paid = { razorpay_order_id: order.gatewayOrderId, razorpay_payment_id: `demo_pay_${Date.now()}`, razorpay_signature: 'demo' };
+      } else {
+        if (!(await loadRazorpay())) throw new PayStopped('Razorpay did not load. Check the internet connection, or take cash or UPI.');
+        try {
+          paid = await openRazorpay({ keyId: order.keyId, orderId: order.gatewayOrderId, amount: order.amount, currency: order.currency, name: 'Solanki Booksellers', description: `Counter sale, ${inr(order.totalRupees)}` });
+        } catch {
+          throw new PayStopped('Payment cancelled. Nothing was sold.');
+        }
+      }
+      return withToast(stockService.createSale({
+        items: cart, paymentMethod: 'RAZORPAY', customerPhone: phone || undefined, discountPercent: pct || undefined,
+        gatewayOrderId: paid.razorpay_order_id, gatewayPaymentId: paid.razorpay_payment_id, gatewaySignature: paid.razorpay_signature,
+      }), order.demo ? 'Sale recorded (Razorpay demo mode: no money moved)' : 'Payment verified. Sale recorded.');
+    },
+    onSuccess: finish,
+    onError: (e) => { if (e instanceof PayStopped) toast.message(e.message); },
+  });
+  const busy = sell.isPending || payOnline.isPending;
 
   const upiId = settings?.upiId;
   const upiUrl = upiId ? `upi://pay?pa=${upiId}&pn=${encodeURIComponent(settings?.upiPayeeName || 'Solanki Booksellers')}&am=${total}.00&cu=INR&tn=${encodeURIComponent('Books')}` : '';
@@ -112,7 +149,8 @@ export default function CounterSale() {
       <section className="space-y-4" aria-label="Sale">
         {done && (
           <div role="status" className="rounded border border-[hsl(var(--evergreen))] bg-secondary p-4">
-            <p className="text-lg font-semibold">Sale {done.saleNumber} recorded: {inr(done.totalRupees)} ({done.paymentMethod === 'CASH' ? 'cash' : 'UPI'}){done.discountRupees ? `, ${inr(done.discountRupees)} corridor discount` : ''}</p>
+            <p className="text-lg font-semibold">Sale {done.saleNumber} recorded: {inr(done.totalRupees)} ({PAY_LABEL[done.paymentMethod] ?? done.paymentMethod}){done.discountRupees ? `, ${inr(done.discountRupees)} corridor discount` : ''}</p>
+            {done.gatewayPaymentId && <p className="text-sm text-muted-foreground">Razorpay payment {done.gatewayPaymentId}</p>}
             {done.receiptWhatsappUrl && <Button asChild variant="outline" className="mt-2"><a href={done.receiptWhatsappUrl} target="_blank" rel="noopener noreferrer">Send WhatsApp receipt</a></Button>}
             <Button className="ml-2 mt-2" onClick={() => setDone(null)}>New sale</Button>
           </div>
@@ -124,10 +162,10 @@ export default function CounterSale() {
               <li key={l.book.id} className="flex items-center justify-between gap-2 p-3">
                 <span className="min-w-0"><span className="block truncate font-medium">{l.book.title}</span><span className="text-sm text-muted-foreground">{inr(l.book.priceRupees)} each</span></span>
                 <span className="flex items-center gap-1">
-                  <Button size="icon" variant="outline" aria-label="One fewer" onClick={() => change(l.book.id, -1)}><Minus size={16} /></Button>
+                  <Button size="icon" variant="outline" aria-label="One fewer" disabled={busy} onClick={() => change(l.book.id, -1)}><Minus size={16} /></Button>
                   <span className="w-8 text-center" aria-live="polite">{l.qty}</span>
-                  <Button size="icon" variant="outline" aria-label="One more" onClick={() => change(l.book.id, 1)}><Plus size={16} /></Button>
-                  <Button size="icon" variant="ghost" aria-label={`Remove ${l.book.title}`} onClick={() => setLines((ls) => ls.filter((x) => x.book.id !== l.book.id))}><Trash2 size={16} /></Button>
+                  <Button size="icon" variant="outline" aria-label="One more" disabled={busy} onClick={() => change(l.book.id, 1)}><Plus size={16} /></Button>
+                  <Button size="icon" variant="ghost" aria-label={`Remove ${l.book.title}`} disabled={busy} onClick={() => setLines((ls) => ls.filter((x) => x.book.id !== l.book.id))}><Trash2 size={16} /></Button>
                 </span>
                 <span className="w-20 text-right font-semibold">{inr(l.book.priceRupees * l.qty)}</span>
               </li>
@@ -136,7 +174,7 @@ export default function CounterSale() {
         )}
         <label className="flex min-h-[44px] items-center justify-between gap-3 rounded border bg-card px-3">
           <span>Corridor discount ({CORRIDOR_DISCOUNT_PERCENT}% off)</span>
-          <Switch checked={corridor} onCheckedChange={setCorridor} aria-label="Corridor discount" />
+          <Switch checked={corridor} onCheckedChange={setCorridor} disabled={busy} aria-label="Corridor discount" />
         </label>
         <dl className="space-y-1">
           {discount > 0 && <>
@@ -149,9 +187,12 @@ export default function CounterSale() {
           <Input id="cs-ph" inputMode="numeric" maxLength={10} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} className={!phoneOk ? 'border-destructive focus-visible:ring-destructive' : ''} />
           {!phoneOk && <p role="alert" className="mt-1 text-sm text-destructive">10 digits starting 6–9.</p>}</div>
         <div className="flex flex-wrap gap-3">
-          <Button size="lg" disabled={lines.length === 0 || !phoneOk || sell.isPending} onClick={() => sell.mutate('CASH')}>Paid in cash</Button>
-          <Button size="lg" variant="outline" disabled={lines.length === 0 || !phoneOk || sell.isPending} onClick={() => setUpiOpen(true)}>Pay by UPI</Button>
+          <Button size="lg" disabled={lines.length === 0 || !phoneOk || busy} onClick={() => sell.mutate('CASH')}>Paid in cash</Button>
+          <Button size="lg" variant="outline" disabled={lines.length === 0 || !phoneOk || busy} onClick={() => setUpiOpen(true)}>Pay by UPI QR</Button>
+          <Button size="lg" variant="outline" disabled={lines.length === 0 || !phoneOk || busy || total < 1} onClick={() => payOnline.mutate()}>
+            <CreditCard size={18} className="mr-2" />{payOnline.isPending ? 'Waiting for payment…' : 'Card / UPI via Razorpay'}</Button>
         </div>
+        <p className="text-sm text-muted-foreground">Razorpay opens its own secure checkout for the exact total. The sale is saved and stock taken off only once Razorpay confirms the payment.</p>
       </section>
 
       <Dialog open={upiOpen} onOpenChange={setUpiOpen}>
@@ -159,7 +200,7 @@ export default function CounterSale() {
           <DialogHeader><DialogTitle>Pay {inr(total)} by UPI</DialogTitle>
             <DialogDescription>Ask the customer to scan this with PhonePe, Google Pay or Paytm. Tap “Payment received” only after the money shows in your UPI app.</DialogDescription></DialogHeader>
           {upiUrl ? <div className="flex justify-center"><QrCode text={upiUrl} label={`UPI QR code for ${inr(total)}`} /></div>
-            : <p role="alert" className="rounded border border-destructive bg-destructive/10 p-3 text-sm text-destructive">No UPI ID is set yet. Add it under Shop settings, or take cash.</p>}
+            : <p role="alert" className="rounded border border-destructive bg-destructive/10 p-3 text-sm text-destructive">No UPI ID is set yet. Add it under Shop settings, or take cash or Razorpay.</p>}
           <DialogFooter><Button variant="outline" onClick={() => setUpiOpen(false)}>Cancel</Button>
             <Button disabled={!upiUrl || sell.isPending} onClick={() => sell.mutate('UPI')}>{sell.isPending ? 'Saving…' : 'Payment received'}</Button></DialogFooter>
         </DialogContent>

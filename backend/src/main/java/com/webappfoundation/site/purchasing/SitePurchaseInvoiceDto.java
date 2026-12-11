@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -19,12 +20,16 @@ public class SitePurchaseInvoiceDto {
     private String supplierName;
     private String billNumber;
     private LocalDate billDate;
+    private String distributorName;
     private String sourceType;
+    private boolean aiExtracted;
     private SitePurchaseInvoiceStatus status;
     private String notes;
     private int lineCount;
     private int totalCopies;
     private int newBooks;
+    /** Sum of the printed net values (lines without one are left out). */
+    private BigDecimal netValueTotal;
     private Instant createdAt;
     private Instant committedAt;
     private List<SitePurchaseInvoiceLineDto> lines;
