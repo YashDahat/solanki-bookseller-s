@@ -30,6 +30,7 @@ import java.util.List;
  *
  * The key comes from the GEMINI_API_KEY environment variable (see .env.example); it is sent only in the
  * x-goog-api-key header and never logged, audited or returned. Without a key the endpoint answers 503.
+ * Uses its own private JSON mapper: Spring Boot 4 registers a Jackson 3 mapper, not a Jackson 2 ObjectMapper bean.
  */
 @Service
 public class SiteGeminiInvoiceExtractor {
@@ -57,15 +58,13 @@ public class SiteGeminiInvoiceExtractor {
             or thousands separators.
             """;
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final String apiKey;
     private final String model;
     private final HttpClient http;
 
-    public SiteGeminiInvoiceExtractor(ObjectMapper objectMapper,
-                                      @Value("${site.gemini.api-key:}") String apiKey,
+    public SiteGeminiInvoiceExtractor(@Value("${site.gemini.api-key:}") String apiKey,
                                       @Value("${site.gemini.model:gemini-2.5-flash}") String model) {
-        this.objectMapper = objectMapper;
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = model == null || model.isBlank() ? "gemini-2.5-flash" : model.trim();
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();

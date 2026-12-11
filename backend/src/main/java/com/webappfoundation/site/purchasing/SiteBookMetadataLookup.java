@@ -19,17 +19,17 @@ import java.util.Optional;
 /**
  * Server-side cover art + metadata for new arrivals: Google Books first, Open Library as the fallback.
  * Both are public, key-less APIs; only the ISBN is sent. Never throws: a miss or network error is empty.
+ * Uses its own private JSON reader: Spring Boot 4 registers a Jackson 3 mapper, not a Jackson 2 ObjectMapper bean.
  */
 @Component
 public class SiteBookMetadataLookup {
 
     private static final Logger log = LoggerFactory.getLogger(SiteBookMetadataLookup.class);
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient http;
 
-    public SiteBookMetadataLookup(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+    public SiteBookMetadataLookup() {
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4))
                 .followRedirects(HttpClient.Redirect.NORMAL).build();
     }
