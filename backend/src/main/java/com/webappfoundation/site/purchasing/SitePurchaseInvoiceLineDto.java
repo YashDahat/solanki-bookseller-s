@@ -23,12 +23,15 @@ public class SitePurchaseInvoiceLineDto {
     private Integer mrpRupees;
     private BigDecimal discountPercent;
     private BigDecimal netValue;
+    private BigDecimal unitNetRate;
     private String genre;
     private String coverImageUrl;
     /** Catalogue book this ISBN already matches (null = will be created on commit). */
     private Long matchedBookId;
     private String matchedTitle;
     private Integer matchedStock;
+    /** How many publisher/distributor sources the matched book already has. */
+    private Integer matchedSourceCount;
     private Long bookId;
     private String commitResult;
 }

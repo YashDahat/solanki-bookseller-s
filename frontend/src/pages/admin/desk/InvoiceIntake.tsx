@@ -24,25 +24,27 @@ import type { InvoiceInput, InvoiceSource, PurchaseInvoice } from '@/types/produ
 
 interface EditLine {
   key: number; isbn: string; hsn: string; title: string; author: string; publisher: string; quantity: string; mrp: string;
-  disc: string; net: string; genre: string; cover: string;
-  matchedTitle?: string | null; matchedStock?: number | null; matched?: boolean;
+  disc: string; rate: string; net: string; genre: string; cover: string;
+  matchedTitle?: string | null; matchedStock?: number | null; matchedSources?: number | null; matched?: boolean;
 }
 interface Draft {
   id: number | null; supplierId: string; billNumber: string; billDate: string; sourceType: InvoiceSource; notes: string;
-  distributorName: string; aiExtracted: boolean; lines: EditLine[];
+  distributorName: string; publisherName: string; aiExtracted: boolean; lines: EditLine[];
 }
 
 let seq = 1;
-const newLine = (p: Partial<EditLine> = {}): EditLine => ({ key: seq++, isbn: '', hsn: '', title: '', author: '', publisher: '', quantity: '1', mrp: '', disc: '', net: '', genre: 'BESTSELLERS', cover: '', ...p });
-const blankDraft = (): Draft => ({ id: null, supplierId: '', billNumber: '', billDate: '', sourceType: 'TEXT', notes: '', distributorName: '', aiExtracted: false, lines: [] });
+const newLine = (p: Partial<EditLine> = {}): EditLine => ({ key: seq++, isbn: '', hsn: '', title: '', author: '', publisher: '', quantity: '1', mrp: '', disc: '', rate: '', net: '', genre: 'BESTSELLERS', cover: '', ...p });
+const blankDraft = (): Draft => ({ id: null, supplierId: '', billNumber: '', billDate: '', sourceType: 'TEXT', notes: '', distributorName: '', publisherName: '', aiExtracted: false, lines: [] });
 const numStr = (n?: number | null) => (n == null ? '' : String(n));
 const fromInvoice = (inv: PurchaseInvoice): Draft => ({
   id: inv.id, supplierId: inv.supplierId == null ? '' : String(inv.supplierId), billNumber: inv.billNumber ?? '', billDate: inv.billDate ?? '',
-  sourceType: inv.sourceType ?? 'TEXT', notes: inv.notes ?? '', distributorName: inv.distributorName ?? '', aiExtracted: !!inv.aiExtracted,
+  sourceType: inv.sourceType ?? 'TEXT', notes: inv.notes ?? '', distributorName: inv.distributorName ?? '', publisherName: inv.publisherName ?? '',
+  aiExtracted: !!inv.aiExtracted,
   lines: (inv.lines ?? []).map((l) => newLine({
     isbn: l.isbn13 ?? '', hsn: l.hsnCode ?? '', title: l.title ?? '', author: l.author ?? '', publisher: l.publisher ?? '', quantity: String(l.quantity),
-    mrp: numStr(l.mrpRupees), disc: numStr(l.discountPercent), net: numStr(l.netValue),
-    genre: l.genre ?? 'BESTSELLERS', cover: l.coverImageUrl ?? '', matchedTitle: l.matchedTitle, matchedStock: l.matchedStock, matched: l.matchedBookId != null,
+    mrp: numStr(l.mrpRupees), disc: numStr(l.discountPercent), rate: numStr(l.unitNetRate), net: numStr(l.netValue),
+    genre: l.genre ?? 'BESTSELLERS', cover: l.coverImageUrl ?? '', matchedTitle: l.matchedTitle, matchedStock: l.matchedStock,
+    matchedSources: l.matchedSourceCount, matched: l.matchedBookId != null,
   })),
 });
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -52,7 +54,8 @@ const AI_MAX_BYTES = 10 * 1024 * 1024;
 
 /**
  * Batch bill intake: capture a distributor bill, let Gemini read it into lines (or paste text / upload a sheet / scan),
- * verify every line side by side with the bill, add it all to stock in one tap.
+ * verify every line side by side with the bill, add it all to stock in one tap. On commit each line's publisher and
+ * the bill's distributor are added to (or updated in) that ISBN's list of sources.
  */
 export default function InvoiceIntake() {
   const qc = useQueryClient();
@@ -75,7 +78,7 @@ export default function InvoiceIntake() {
     qc.invalidateQueries({ queryKey: ['desk-status'] });
   };
   const setLines = (fn: (ls: EditLine[]) => EditLine[]) => setDraft((d) => ({ ...d, lines: fn(d.lines) }));
-  const patchLine = (key: number, p: Partial<EditLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p, ...(p.isbn !== undefined ? { matched: undefined, matchedTitle: undefined, matchedStock: undefined } : {}) } : l)));
+  const patchLine = (key: number, p: Partial<EditLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p, ...(p.isbn !== undefined ? { matched: undefined, matchedTitle: undefined, matchedStock: undefined, matchedSources: undefined } : {}) } : l)));
 
   const onFile = (f: File | undefined) => {
     if (!f) return;
@@ -143,12 +146,13 @@ export default function InvoiceIntake() {
   const lineErrs = useMemo(() => draft.lines.map((l) => {
     const q = Number(l.quantity);
     const mrp = l.mrp.trim() ? Number(l.mrp) : null;
-    const e = { isbn: false, qty: false, title: false, author: false, mrp: false, disc: false, net: false };
+    const e = { isbn: false, qty: false, title: false, author: false, mrp: false, disc: false, rate: false, net: false };
     if (!l.isbn.trim() && !l.title.trim()) e.isbn = true;
     if (l.isbn.trim() && !isValidIsbn(l.isbn)) e.isbn = true;
     if (!(Number.isInteger(q) && q >= 1 && q <= 500)) e.qty = true;
     if (mrp != null && !(Number.isInteger(mrp) && mrp >= 0 && mrp <= 200000)) e.mrp = true;
     if (l.disc.trim() && !(DECIMAL.test(l.disc.trim()) && Number(l.disc) >= 0 && Number(l.disc) <= 100)) e.disc = true;
+    if (l.rate.trim() && !(DECIMAL.test(l.rate.trim()) && Number(l.rate) >= 0 && Number(l.rate) <= 200000)) e.rate = true;
     if (l.net.trim() && !(DECIMAL.test(l.net.trim()) && Number(l.net) >= 0 && Number(l.net) <= 100000000)) e.net = true;
     return e;
   }), [draft.lines]);
@@ -167,6 +171,8 @@ export default function InvoiceIntake() {
   const headerErrs: string[] = [];
   if (draft.billNumber.length > 40) headerErrs.push('Bill number: up to 40 characters.');
   if (draft.billDate && draft.billDate > today()) headerErrs.push('Bill date cannot be in the future.');
+  if (draft.distributorName.trim().length > 120) headerErrs.push('Distributor name: up to 120 characters.');
+  if (draft.publisherName.trim().length > 120) headerErrs.push('Publisher name: up to 120 characters.');
   if (draft.notes.length > 280) headerErrs.push('Notes: up to 280 characters.');
   const saveMsgs: string[] = [...headerErrs];
   if (draft.lines.length === 0) saveMsgs.push('Add at least one line (read the bill with Gemini, paste text, scan, or add a row).');
@@ -175,6 +181,7 @@ export default function InvoiceIntake() {
     if (e.qty) saveMsgs.push(`Line ${i + 1}: quantity must be 1-500.`);
     if (e.mrp) saveMsgs.push(`Line ${i + 1}: MRP must be a whole number up to 2,00,000.`);
     if (e.disc) saveMsgs.push(`Line ${i + 1}: discount must be 0-100%.`);
+    if (e.rate) saveMsgs.push(`Line ${i + 1}: net rate per copy must be ₹0 to ₹2,00,000 (up to 2 decimals).`);
     if (e.net) saveMsgs.push(`Line ${i + 1}: net value must be a positive amount (up to 2 decimals).`);
   });
   const commitMsgs: string[] = [];
@@ -190,14 +197,15 @@ export default function InvoiceIntake() {
   const dec = (s: string) => (s.trim() ? Number(s) : null);
   const body = (): InvoiceInput => ({
     supplierId: draft.supplierId ? Number(draft.supplierId) : null, billNumber: draft.billNumber.trim() || null, billDate: draft.billDate || null,
+    distributorName: draft.distributorName.trim(), publisherName: draft.publisherName.trim(),
     sourceType: draft.sourceType, notes: draft.notes.trim() || null,
     lines: draft.lines.map((l) => ({
       isbn: l.isbn.trim() || null, hsnCode: l.hsn.trim() || null, title: l.title.trim() || null, author: l.author.trim() || null,
       publisher: l.publisher.trim() || null, quantity: Number(l.quantity), mrpRupees: l.mrp.trim() ? Number(l.mrp) : null,
-      discountPercent: dec(l.disc), netValue: dec(l.net), genre: l.genre, coverImageUrl: l.cover.trim() || null,
+      discountPercent: dec(l.disc), unitNetRate: dec(l.rate), netValue: dec(l.net), genre: l.genre, coverImageUrl: l.cover.trim() || null,
     })),
   });
-  const keepMeta = (inv: PurchaseInvoice) => setDraft((d) => ({ ...fromInvoice(inv), distributorName: inv.distributorName ?? d.distributorName, aiExtracted: inv.aiExtracted ?? d.aiExtracted }));
+  const keepMeta = (inv: PurchaseInvoice) => setDraft((d) => ({ ...fromInvoice(inv), aiExtracted: inv.aiExtracted ?? d.aiExtracted }));
   const persist = () => (draft.id == null ? productsDeskService.createInvoice(body()) : productsDeskService.updateInvoice(draft.id, body()));
   const save = useMutation({
     mutationFn: () => withToast(persist(), 'Bill saved. Check the matches below.'),
@@ -210,10 +218,11 @@ export default function InvoiceIntake() {
       return productsDeskService.commitInvoice(saved.id);
     },
     onSuccess: (inv) => {
-      toast.success(`Added ${inv.totalCopies} copies from ${inv.lineCount} lines (${inv.newBooks} new books)`);
+      toast.success(`Added ${inv.totalCopies} copies from ${inv.lineCount} lines (${inv.newBooks} new books). Publishers and distributor recorded per ISBN.`);
       setConfirmCommit(false); setDraft(blankDraft()); setDoc(null);
       refresh();
       qc.invalidateQueries({ queryKey: ['admin-books'] }); qc.invalidateQueries({ queryKey: ['supplier-links'] }); qc.invalidateQueries({ queryKey: ['desk-summary'] });
+      qc.invalidateQueries({ queryKey: ['book-sources'] });
     },
     onError: () => { setConfirmCommit(false); refresh(); },
   });
@@ -232,6 +241,7 @@ export default function InvoiceIntake() {
   const cols: ColDef<PurchaseInvoice>[] = [
     { field: 'createdAt', headerName: 'Taken in', width: 170, valueFormatter: (p) => (p.value ? new Date(p.value as string).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '') },
     { field: 'supplierName', headerName: 'Supplier', flex: 1, minWidth: 170, valueFormatter: (p) => p.value || p.data?.distributorName || 'Not set' },
+    { field: 'publisherName', headerName: 'Publisher', width: 170, valueFormatter: (p) => p.value || 'Per line' },
     { field: 'billNumber', headerName: 'Bill no.', width: 120 },
     { field: 'lineCount', headerName: 'Lines', width: 90 },
     { field: 'totalCopies', headerName: 'Copies', width: 100 },
@@ -249,7 +259,7 @@ export default function InvoiceIntake() {
     <div className="space-y-8">
       <section className="space-y-3" aria-labelledby="ii-capture">
         <h2 id="ii-capture" className="text-lg font-semibold">1. Capture the bill</h2>
-        <p className="text-muted-foreground">Snap the IBD (or any GST / computer) bill, or open its PDF, then tap “Read bill with Gemini”: invoice number, date and every line (ISBN, title, author, publisher, qty, MRP, discount, net value) come in for you to check. You can still paste the bill text, upload the distributor’s Excel/CSV, or scan the books’ barcodes.</p>
+        <p className="text-muted-foreground">Snap the IBD (or any GST / computer) bill, or open its PDF, then tap “Read bill with Gemini”: invoice number, date, the distributor and publisher headers and every line (ISBN, title, author, publisher, qty, MRP, discount, net rate, net value) come in for you to check. You can still paste the bill text, upload the distributor’s Excel/CSV, or scan the books’ barcodes.</p>
         <div className="flex flex-wrap gap-2">
           <input ref={fileRef} type="file" accept="image/*,application/pdf" className="sr-only" id="ii-file" tabIndex={-1} aria-hidden="true" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
           <Button variant="outline" onClick={() => fileRef.current?.click()}><Camera size={18} className="mr-2" />Photo or PDF of bill</Button>
@@ -259,7 +269,7 @@ export default function InvoiceIntake() {
             </Button>
           )}
           <Button variant={scan ? 'default' : 'outline'} aria-pressed={scan} onClick={() => setScan((s) => !s)}><Camera size={18} className="mr-2" />{scan ? 'Stop scanning' : 'Scan books'}</Button>
-          <BulkUploadDialog title="Upload bill sheet" columns={['isbn', 'title', 'author', 'publisher', 'quantity', 'mrp', 'discount', 'net', 'hsn', 'genre']} sampleRow={['9781847941831', 'Atomic Habits', 'James Clear', 'Random House', '5', '799', '35', '2596.75', '4901', 'SELF_HELP']} templateName="bill-lines-template.csv" onUpload={(file) => productsDeskService.bulkInvoiceLines(file).then((r) => { refresh(); return r; })} />
+          <BulkUploadDialog title="Upload bill sheet" columns={['isbn', 'title', 'author', 'publisher', 'quantity', 'mrp', 'discount', 'rate', 'net', 'hsn', 'genre']} sampleRow={['9781847941831', 'Atomic Habits', 'James Clear', 'Random House', '5', '799', '35', '519.35', '2596.75', '4901', 'SELF_HELP']} templateName="bill-lines-template.csv" onUpload={(file) => productsDeskService.bulkInvoiceLines(file).then((r) => { refresh(); return r; })} />
         </div>
         {doc && ai && !ai.configured && (
           <p className="rounded border bg-secondary p-3 text-sm">Bill reading with Gemini is switched off on this server. Add <code>GEMINI_API_KEY</code> to the server’s <code>.env</code> and restart to turn it on. Meanwhile, paste the bill text below.</p>
@@ -282,14 +292,16 @@ export default function InvoiceIntake() {
           </div>
         </div>
         {draft.aiExtracted && (
-          <p className="rounded border bg-secondary p-3 text-sm">Read by Gemini{draft.distributorName ? ` from ${draft.distributorName}` : ''}. Check every line against the bill before adding to stock: quantities and MRPs come straight from the photo.</p>
+          <p className="rounded border bg-secondary p-3 text-sm">Read by Gemini{draft.distributorName ? ` from ${draft.distributorName}` : ''}{draft.publisherName ? ` (publisher: ${draft.publisherName})` : ''}. Check every line against the bill before adding to stock: quantities, rates and MRPs come straight from the photo.</p>
         )}
         {showErrs && (saveMsgs.length > 0 || commitMsgs.length > 0) && (
           <div role="alert" className="rounded border border-destructive bg-destructive/10 p-3 text-sm text-destructive"><ul className="list-disc pl-5">{[...saveMsgs, ...commitMsgs].slice(0, 10).map((m) => <li key={m}>{m}</li>)}</ul></div>
         )}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div><Label htmlFor="ii-sup">Supplier</Label><select id="ii-sup" className="h-10 w-full rounded-md border bg-background px-2" value={draft.supplierId} onChange={(e) => setDraft({ ...draft, supplierId: e.target.value })}>
             <option value="">Not set</option>{(suppliers ?? []).map((s) => <option key={s.id} value={s.id}>{s.supplierName}</option>)}</select></div>
+          <div><Label htmlFor="ii-dist">Distributor (as printed)</Label><Input id="ii-dist" maxLength={120} value={draft.distributorName} onChange={(e) => setDraft({ ...draft, distributorName: e.target.value })} /></div>
+          <div><Label htmlFor="ii-pub">Publisher in bill header (optional)</Label><Input id="ii-pub" maxLength={120} placeholder="Used for lines with no publisher" value={draft.publisherName} onChange={(e) => setDraft({ ...draft, publisherName: e.target.value })} /></div>
           <div><Label htmlFor="ii-no">Invoice / bill number</Label><Input id="ii-no" value={draft.billNumber} maxLength={40} onChange={(e) => setDraft({ ...draft, billNumber: e.target.value })} /></div>
           <div><Label htmlFor="ii-date">Bill date</Label><Input id="ii-date" type="date" max={today()} value={draft.billDate} onChange={(e) => setDraft({ ...draft, billDate: e.target.value })} className={draft.billDate > today() ? bad : ''} /></div>
           <div><Label htmlFor="ii-notes">Notes</Label><Input id="ii-notes" value={draft.notes} maxLength={280} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} /></div>
@@ -317,7 +329,7 @@ export default function InvoiceIntake() {
                           {l.cover ? <img src={l.cover} alt="" className="h-14 w-10 shrink-0 rounded object-cover" /> : <span aria-hidden="true" className="h-14 w-10 shrink-0 rounded bg-muted" />}
                           <div className="min-w-0 text-sm">
                             <p className="font-medium">Line {i + 1}</p>
-                            {l.matched === true && <p className="text-[hsl(var(--evergreen))]">In catalogue: {l.matchedTitle}{l.matchedStock != null ? ` (${l.matchedStock} on hand)` : ''}. Copies get added.</p>}
+                            {l.matched === true && <p className="text-[hsl(var(--evergreen))]">In catalogue: {l.matchedTitle}{l.matchedStock != null ? ` (${l.matchedStock} on hand)` : ''}. Copies get added{l.matchedSources ? `; ${l.matchedSources} publisher/distributor source${l.matchedSources === 1 ? '' : 's'} on file, this bill’s is added or updated` : ''}.</p>}
                             {l.matched === false && <p className="text-muted-foreground">New book: will be created with these details.</p>}
                             {l.matched === undefined && <p className="text-muted-foreground">Not checked yet. Save to see whether it is already in the catalogue (new books need title, author and MRP).</p>}
                           </div>
@@ -329,12 +341,13 @@ export default function InvoiceIntake() {
                         <div><Label htmlFor={`ii-q-${l.key}`}>Qty</Label><Input id={`ii-q-${l.key}`} inputMode="numeric" value={l.quantity} onChange={(ev) => patchLine(l.key, { quantity: ev.target.value.replace(/\D/g, '') })} className={le.qty ? bad : ''} /></div>
                         <div><Label htmlFor={`ii-m-${l.key}`}>MRP ₹</Label><Input id={`ii-m-${l.key}`} inputMode="numeric" value={l.mrp} onChange={(ev) => patchLine(l.key, { mrp: ev.target.value.replace(/\D/g, '') })} className={e.mrp ? bad : ''} /></div>
                         <div><Label htmlFor={`ii-d-${l.key}`}>Disc %</Label><Input id={`ii-d-${l.key}`} inputMode="decimal" value={l.disc} onChange={(ev) => patchLine(l.key, { disc: ev.target.value.replace(/[^\d.]/g, '') })} className={le.disc ? bad : ''} /></div>
-                        <div><Label htmlFor={`ii-n-${l.key}`}>Net ₹</Label><Input id={`ii-n-${l.key}`} inputMode="decimal" value={l.net} onChange={(ev) => patchLine(l.key, { net: ev.target.value.replace(/[^\d.]/g, '') })} className={le.net ? bad : ''} /></div>
+                        <div><Label htmlFor={`ii-r-${l.key}`}>Rate ₹</Label><Input id={`ii-r-${l.key}`} inputMode="decimal" value={l.rate} onChange={(ev) => patchLine(l.key, { rate: ev.target.value.replace(/[^\d.]/g, '') })} className={le.rate ? bad : ''} /></div>
                         <div className="sm:col-span-4"><Label htmlFor={`ii-t-${l.key}`}>Title</Label><Input id={`ii-t-${l.key}`} maxLength={200} value={l.title} onChange={(ev) => patchLine(l.key, { title: ev.target.value })} className={e.title ? bad : ''} /></div>
+                        <div className="sm:col-span-2"><Label htmlFor={`ii-n-${l.key}`}>Net ₹ (row)</Label><Input id={`ii-n-${l.key}`} inputMode="decimal" value={l.net} onChange={(ev) => patchLine(l.key, { net: ev.target.value.replace(/[^\d.]/g, '') })} className={le.net ? bad : ''} /></div>
                         <div className="sm:col-span-2"><Label htmlFor={`ii-a-${l.key}`}>Author</Label><Input id={`ii-a-${l.key}`} maxLength={120} value={l.author} onChange={(ev) => patchLine(l.key, { author: ev.target.value })} className={e.author ? bad : ''} /></div>
-                        <div className="sm:col-span-3"><Label htmlFor={`ii-p-${l.key}`}>Publisher</Label><Input id={`ii-p-${l.key}`} maxLength={120} value={l.publisher} onChange={(ev) => patchLine(l.key, { publisher: ev.target.value })} /></div>
+                        <div className="sm:col-span-3"><Label htmlFor={`ii-p-${l.key}`}>Publisher</Label><Input id={`ii-p-${l.key}`} maxLength={120} placeholder={draft.publisherName || undefined} value={l.publisher} onChange={(ev) => patchLine(l.key, { publisher: ev.target.value })} /></div>
                         <div><Label htmlFor={`ii-h-${l.key}`}>HSN</Label><Input id={`ii-h-${l.key}`} inputMode="numeric" maxLength={12} value={l.hsn} onChange={(ev) => patchLine(l.key, { hsn: ev.target.value })} /></div>
-                        <div className="sm:col-span-2"><Label htmlFor={`ii-g-${l.key}`}>Genre</Label><select id={`ii-g-${l.key}`} className="h-10 w-full rounded-md border bg-background px-2" value={l.genre} onChange={(ev) => patchLine(l.key, { genre: ev.target.value })}>{BOOK_GENRES.map((g) => <option key={g} value={g}>{prettyEnum(g)}</option>)}</select></div>
+                        <div className="sm:col-span-3"><Label htmlFor={`ii-g-${l.key}`}>Genre</Label><select id={`ii-g-${l.key}`} className="h-10 w-full rounded-md border bg-background px-2" value={l.genre} onChange={(ev) => patchLine(l.key, { genre: ev.target.value })}>{BOOK_GENRES.map((g) => <option key={g} value={g}>{prettyEnum(g)}</option>)}</select></div>
                       </div>
                     </li>
                   );
@@ -366,7 +379,7 @@ export default function InvoiceIntake() {
       </details>
 
       <ConfirmDialog open={confirmCommit} onOpenChange={setConfirmCommit} title="Add this bill to stock?"
-        description={<>{totalCopies} copies across {draft.lines.length} lines go into stock now. Titles already in the catalogue get the copies added; new titles are created on the shelf with the MRP as their price, with cover art fetched for any still missing one.</>}
+        description={<>{totalCopies} copies across {draft.lines.length} lines go into stock now. Titles already in the catalogue get the copies added; new titles are created on the shelf with the MRP as their price, with cover art fetched for any still missing one. Each ISBN’s publisher and this bill’s distributor are added to its list of sources (the first source of a new book becomes its preferred distributor).</>}
         confirmLabel="Add to stock" pendingLabel="Adding…" pending={commit.isPending} onConfirm={() => commit.mutate()} />
       <ConfirmDialog open={discard != null} onOpenChange={() => setDiscard(null)} title="Discard this bill?" description="Nothing has been added to stock from it. You can capture it again later."
         confirmLabel="Discard" pendingLabel="Discarding…" pending={drop.isPending} destructive onConfirm={() => discard && drop.mutate(discard.id)} />

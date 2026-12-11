@@ -27,6 +27,8 @@ import java.util.List;
  * Reads a distributor bill (photo or PDF) with the Gemini vision API and returns structured JSON:
  * image -> Gemini (JSON-schema constrained output) -> {@link SiteExtractedInvoice}. Calibrated for the
  * India Book Distributors (IBD) Pune tax-invoice layout, but tolerant of other GST / computer bills.
+ * Reads the distributor and publisher headers alongside each line's ISBN, title, publisher and net rate so the
+ * ISBN's publisher/distributor directory can be appended on commit.
  *
  * The key comes from the GEMINI_API_KEY environment variable (see .env.example); it is sent only in the
  * x-goog-api-key header and never logged, audited or returned. Without a key the endpoint answers 503.
@@ -39,23 +41,28 @@ public class SiteGeminiInvoiceExtractor {
     private static final String ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
 
     static final String PROMPT = """
-            You are reading a purchase bill (tax invoice) from a book distributor to Solanki Booksellers, Pune.
-            Most bills come from India Book Distributors (Bombay) Ltd, Pune branch (IBD Pune). Their computer bill has a
-            header with the invoice number ("Invoice No" / "Bill No") and date, then a table whose columns are usually:
+            You are reading a purchase bill (tax invoice) from a book distributor or publisher to Solanki Booksellers, Pune.
+            Most bills come from India Book Distributors (Bombay) Ltd, Pune branch (IBD Pune); others come from local
+            distributors in Camp or at Appa Balwant Chowk, or straight from a publisher. A computer bill has a header with
+            the seller's name, the invoice number ("Invoice No" / "Bill No") and date, then a table whose columns are usually:
             Sr No | ISBN | Title | Author | Publisher | Qty | Price or MRP (INR, sometimes a foreign price plus a
-            conversion rate) | Disc % | Net Amount / Net Value.
-            Extract every book row into JSON:
+            conversion rate) | Disc % | Rate / Net Rate | Net Amount / Net Value.
+            Extract the bill into JSON:
             - invoiceNo: the bill/invoice number exactly as printed.
             - invoiceDate: the bill date as YYYY-MM-DD (Indian bills print DD/MM/YYYY or DD-MM-YY).
-            - distributorName: the seller's name from the bill header.
+            - distributorName: the seller (distributor) name from the bill header, without the address or GSTIN.
+            - publisherName: the publisher named in the header ONLY when the whole bill is from or for one publisher
+              (for example a publisher's own invoice, or "Publisher: Penguin" printed once above the table); otherwise null.
             - lines[]: isbn13 (digits only, ISBN-13 or ISBN-10 exactly as printed, without hyphens or spaces), title, author,
-              publisher, hsnCode (often 4901), quantity (whole number of copies), unitMrp (the INR MRP per copy; if only a
+              publisher (from the row's Publisher column; if the row has none, repeat the header publisher, else null),
+              hsnCode (often 4901), quantity (whole number of copies), unitMrp (the INR MRP per copy; if only a
               foreign price and a conversion rate are printed, multiply them), discountPercent (the trade discount, 0-100),
+              unitNetRate (the INR net rate per copy if a Rate / Net Rate column is printed, else null),
               netValue (the INR net amount for the row as printed).
             Rules: merge a title that wraps onto a second printed line into one row. Skip sub-totals, grand totals,
             GST/tax summaries, freight, round-off and blank rows. Use null for anything you cannot read; never invent
-            ISBNs. If netValue is not printed, leave it null. Numbers must be plain numbers without currency symbols
-            or thousands separators.
+            ISBNs or publishers. If netValue is not printed, leave it null. Numbers must be plain numbers without currency
+            symbols or thousands separators.
             """;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -144,6 +151,7 @@ public class SiteGeminiInvoiceExtractor {
         field(props, "invoiceNo", "STRING");
         field(props, "invoiceDate", "STRING");
         field(props, "distributorName", "STRING");
+        field(props, "publisherName", "STRING");
         ObjectNode lines = props.putObject("lines");
         lines.put("type", "ARRAY");
         ObjectNode item = lines.putObject("items");
@@ -157,6 +165,7 @@ public class SiteGeminiInvoiceExtractor {
         field(ip, "quantity", "INTEGER");
         field(ip, "unitMrp", "NUMBER");
         field(ip, "discountPercent", "NUMBER");
+        field(ip, "unitNetRate", "NUMBER");
         field(ip, "netValue", "NUMBER");
         item.putArray("required").add("title").add("quantity");
         s.putArray("required").add("lines");
@@ -183,17 +192,20 @@ public class SiteGeminiInvoiceExtractor {
                         + ". Try a sharper, well-lit photo.");
             }
             JsonNode j = objectMapper.readTree(stripFences(text.toString()));
+            String headerPublisher = str(j, "publisherName");
             List<SiteExtractedInvoiceLine> lines = new ArrayList<>();
             for (JsonNode l : j.path("lines")) {
+                String publisher = str(l, "publisher");
                 lines.add(SiteExtractedInvoiceLine.builder()
                         .isbn13(str(l, "isbn13"))
                         .title(str(l, "title"))
                         .author(str(l, "author"))
-                        .publisher(str(l, "publisher"))
+                        .publisher(publisher != null ? publisher : headerPublisher)
                         .hsnCode(str(l, "hsnCode"))
                         .quantity(l.hasNonNull("quantity") && l.get("quantity").isNumber() ? l.get("quantity").asInt() : null)
                         .unitMrp(num(l, "unitMrp"))
                         .discountPercent(num(l, "discountPercent"))
+                        .unitNetRate(num(l, "unitNetRate"))
                         .netValue(num(l, "netValue"))
                         .build());
             }
@@ -201,6 +213,7 @@ public class SiteGeminiInvoiceExtractor {
                     .invoiceNo(str(j, "invoiceNo"))
                     .invoiceDate(str(j, "invoiceDate"))
                     .distributorName(str(j, "distributorName"))
+                    .publisherName(headerPublisher)
                     .lines(lines)
                     .build();
         } catch (ResponseStatusException e) {

@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** Restock purchase orders: generate, review, approve, export, send (ADMIN via /api/v1/admin/**). */
+/** Restock purchase orders: generate, review, switch supplier, approve, export, send (ADMIN via /api/v1/admin/**). */
 @RestController
 @RequestMapping("/api/v1/admin/restock-orders")
 public class SiteAdminRestockController {
@@ -38,6 +38,12 @@ public class SiteAdminRestockController {
     @PutMapping("/{id:\\d+}/lines")
     public SiteRestockOrderDto lines(@PathVariable Long id, @RequestBody SiteRestockLinesRequest request) {
         return service.updateLines(id, request);
+    }
+
+    @PostMapping("/{id:\\d+}/lines/{lineId:\\d+}/move")
+    public List<SiteRestockOrderDto> move(@PathVariable Long id, @PathVariable Long lineId,
+                                          @RequestBody SiteRestockMoveRequest request) {
+        return service.moveLine(id, lineId, request);
     }
 
     @PostMapping("/{id:\\d+}/approve")

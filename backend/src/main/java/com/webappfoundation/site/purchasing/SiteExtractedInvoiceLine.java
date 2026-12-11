@@ -22,4 +22,6 @@ public class SiteExtractedInvoiceLine {
     private BigDecimal unitMrp;
     private BigDecimal discountPercent;
     private BigDecimal netValue;
+    /** Net purchase rate per copy, when printed. */
+    private BigDecimal unitNetRate;
 }
