@@ -1,7 +1,8 @@
 import apiClient from '@/api/client';
 import type { BulkUploadResult } from '@/types/bulkUpload';
 import type {
-  DeskStatus, InvoiceAiStatus, InvoiceInput, PurchaseInvoice, RestockOrder, Supplier, SupplierAssignment, SupplierInput,
+  BookSource, BookSourceInput, DeskStatus, InvoiceAiStatus, InvoiceInput, PurchaseInvoice, RestockOrder, Supplier,
+  SupplierAssignment, SupplierInput,
 } from '@/types/productsDesk';
 
 const upload = async (url: string, file: File): Promise<BulkUploadResult> => {
@@ -22,6 +23,15 @@ export const productsDeskService = {
   assignments: async () => (await apiClient.get<SupplierAssignment[]>('/api/v1/admin/suppliers/assignments')).data,
   assign: async (bookIds: number[], supplierId: number | null) =>
     (await apiClient.put<{ changed: number }>('/api/v1/admin/suppliers/assignments', { bookIds, supplierId })).data,
+
+  /** Publisher/distributor sources per ISBN (all books, or one book). */
+  bookSources: async (bookId?: number) =>
+    (await apiClient.get<BookSource[]>('/api/v1/admin/book-sources', { params: bookId ? { bookId } : undefined })).data,
+  createBookSource: async (b: BookSourceInput) => (await apiClient.post<BookSource>('/api/v1/admin/book-sources', b)).data,
+  updateBookSource: async (id: number, b: BookSourceInput) => (await apiClient.put<BookSource>(`/api/v1/admin/book-sources/${id}`, b)).data,
+  preferBookSource: async (id: number) => (await apiClient.post<BookSource>(`/api/v1/admin/book-sources/${id}/preferred`)).data,
+  deleteBookSource: async (id: number) => { await apiClient.delete(`/api/v1/admin/book-sources/${id}`); },
+  bulkBookSources: (file: File) => upload('/api/v1/admin/book-sources/bulk-upload', file),
 
   invoices: async () => (await apiClient.get<PurchaseInvoice[]>('/api/v1/admin/purchase-invoices')).data,
   invoice: async (id: number) => (await apiClient.get<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}`)).data,
@@ -46,6 +56,9 @@ export const productsDeskService = {
   generateRestock: async () => (await apiClient.post<RestockOrder[]>('/api/v1/admin/restock-orders/generate')).data,
   updateRestockLines: async (id: number, lines: { lineId: number; orderQty: number }[]) =>
     (await apiClient.put<RestockOrder>(`/api/v1/admin/restock-orders/${id}/lines`, { lines })).data,
+  /** Switch one draft line to another supplier's draft order (optionally making that supplier preferred). */
+  moveRestockLine: async (orderId: number, lineId: number, supplierId: number, makePreferred: boolean) =>
+    (await apiClient.post<RestockOrder[]>(`/api/v1/admin/restock-orders/${orderId}/lines/${lineId}/move`, { supplierId, makePreferred })).data,
   approveRestock: async (id: number) => (await apiClient.post<RestockOrder>(`/api/v1/admin/restock-orders/${id}/approve`)).data,
   markRestockSent: async (id: number) => (await apiClient.post<RestockOrder>(`/api/v1/admin/restock-orders/${id}/sent`)).data,
   cancelRestock: async (id: number) => (await apiClient.post<RestockOrder>(`/api/v1/admin/restock-orders/${id}/cancel`)).data,

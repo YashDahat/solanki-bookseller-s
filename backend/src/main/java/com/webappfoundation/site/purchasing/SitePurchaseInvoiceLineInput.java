@@ -20,6 +20,7 @@ public class SitePurchaseInvoiceLineInput {
     private Integer mrpRupees;
     private BigDecimal discountPercent;
     private BigDecimal netValue;
+    private BigDecimal unitNetRate;
     private String genre;
     private String coverImageUrl;
 }

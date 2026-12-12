@@ -38,9 +38,13 @@ public class SitePurchaseInvoice {
     @Column(name = "bill_date")
     private LocalDate billDate;
 
-    /** Seller name as printed on the bill header (filled by the Gemini reader). */
+    /** Seller name as printed on the bill header (filled by the Gemini reader, editable on the desk). */
     @Column(name = "distributor_name", length = 120)
     private String distributorName;
+
+    /** Publisher named in the bill header, when the whole bill is for one publisher. Lines may name their own. */
+    @Column(name = "publisher_name", length = 120)
+    private String publisherName;
 
     /** PHOTO | PDF | SPREADSHEET | TEXT | SCAN — how the lines were captured. */
     @Column(name = "source_type", length = 20)

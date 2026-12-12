@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pencil, Trash2, Truck } from 'lucide-react';
+import { BookCopy, Pencil, Trash2, Truck } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef } from 'ag-grid-community';
 import { AdminDataGrid } from '@/components/admin/AdminDataGrid';
@@ -18,12 +18,14 @@ import { isValidIsbn, toIsbn13 } from '@/lib/isbn';
 import { BOOK_FORMATS, BOOK_GENRES, prettyEnum } from '@/config/productsDesk';
 import { siteService, type UpsertBook } from '@/services/siteService';
 import { productsDeskService } from '@/services/productsDeskService';
+import { BookSourcesSheet, SourceBadges, sourceLabel } from '@/pages/admin/desk/BookSources';
+import type { BookSource } from '@/types/productsDesk';
 import type { ShelfStatus, SiteBook } from '@/types/site';
 import '@/types/siteStock';
 
 type Body = UpsertBook & { stockTracked: boolean; stockOnHand: number; lowStockThreshold: number };
-type Row = SiteBook & { supplierId: number | null; supplierName: string };
-type Filter = 'ALL' | 'LOW' | 'OUT' | 'NO_SUPPLIER';
+type Row = SiteBook & { supplierId: number | null; supplierName: string; sources: BookSource[]; sourceText: string };
+type Filter = 'ALL' | 'LOW' | 'OUT' | 'NO_SUPPLIER' | 'MULTI';
 
 const STATUSES: ShelfStatus[] = ['ON_SHELF', 'CAN_SOURCE', 'OUT_OF_PRINT'];
 const STATUS_LABEL: Record<ShelfStatus, string> = { ON_SHELF: 'On the shelf', CAN_SOURCE: 'Can be sourced', OUT_OF_PRINT: 'Out of print' };
@@ -41,16 +43,22 @@ const toForm = (b: Row): F => ({
   stockTracked: !!b.stockTracked, stock: String(b.stockOnHand ?? 0), low: String(b.lowStockThreshold ?? 2), supplierId: b.supplierId == null ? '' : String(b.supplierId),
 });
 
-/** Live stock matrix: the whole catalogue with stock counts, prices, genre, supplier and low/out flags, plus add/edit. */
+/**
+ * Live stock matrix: the whole catalogue with stock counts, prices, genre, every publisher/distributor the ISBN has
+ * come from (preferred starred), the restock supplier and low/out flags, plus add/edit.
+ */
 export default function StockMatrix() {
   const qc = useQueryClient();
   const { data: books } = useQuery({ queryKey: ['admin-books'], queryFn: siteService.adminBooks });
   const { data: suppliers } = useQuery({ queryKey: ['suppliers'], queryFn: productsDeskService.suppliers });
   const { data: links } = useQuery({ queryKey: ['supplier-links'], queryFn: productsDeskService.assignments });
+  const { data: allSources } = useQuery({ queryKey: ['book-sources', 'all'], queryFn: () => productsDeskService.bookSources() });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['admin-books'] });
     qc.invalidateQueries({ queryKey: ['supplier-links'] });
     qc.invalidateQueries({ queryKey: ['suppliers'] });
+    qc.invalidateQueries({ queryKey: ['book-sources'] });
+    qc.invalidateQueries({ queryKey: ['restock-orders'] });
     qc.invalidateQueries({ queryKey: ['desk-status'] });
     qc.invalidateQueries({ queryKey: ['desk-summary'] });
   };
@@ -58,21 +66,27 @@ export default function StockMatrix() {
   const [form, setForm] = useState<F | null>(null);
   const [del, setDel] = useState<Row | null>(null);
   const [assign, setAssign] = useState<{ book: Row; supplierId: string } | null>(null);
+  const [sourcesOf, setSourcesOf] = useState<Row | null>(null);
   const patch = (p: Partial<F>) => setForm((f) => (f ? { ...f, ...p } : f));
 
   const rows: Row[] = useMemo(() => {
     const bySupplier = new Map((suppliers ?? []).map((s) => [s.id, s.supplierName]));
     const linkOf = new Map((links ?? []).map((l) => [l.bookId, l.supplierId]));
+    const srcOf = new Map<number, BookSource[]>();
+    for (const s of allSources ?? []) srcOf.set(s.bookId, [...(srcOf.get(s.bookId) ?? []), s]);
     return (books ?? []).map((b) => {
       const sid = linkOf.get(b.id) ?? null;
-      return { ...b, supplierId: sid, supplierName: sid == null ? '' : bySupplier.get(sid) ?? '' };
+      const sources = srcOf.get(b.id) ?? [];
+      return {
+        ...b, supplierId: sid, supplierName: sid == null ? '' : bySupplier.get(sid) ?? '',
+        sources, sourceText: sources.map(sourceLabel).join(' | '),
+      };
     });
-  }, [books, suppliers, links]);
-  const shown = rows.filter((r) => filter === 'ALL'
-    || (filter === 'LOW' && r.availability === 'LOW')
-    || (filter === 'OUT' && r.availability === 'OUT')
-    || (filter === 'NO_SUPPLIER' && r.supplierId == null));
-  const count = (f: Filter) => rows.filter((r) => (f === 'LOW' ? r.availability === 'LOW' : f === 'OUT' ? r.availability === 'OUT' : f === 'NO_SUPPLIER' ? r.supplierId == null : true)).length;
+  }, [books, suppliers, links, allSources]);
+  const match = (r: Row, f: Filter) => (f === 'LOW' ? r.availability === 'LOW' : f === 'OUT' ? r.availability === 'OUT'
+    : f === 'NO_SUPPLIER' ? r.supplierId == null : f === 'MULTI' ? r.sources.length > 1 : true);
+  const shown = rows.filter((r) => match(r, filter));
+  const count = (f: Filter) => rows.filter((r) => match(r, f)).length;
 
   const save = useMutation({
     mutationFn: async (f: F) => {
@@ -136,7 +150,7 @@ export default function StockMatrix() {
       <label className="flex items-center justify-between gap-3">Count copies of this book<Switch checked={form.stockTracked} onCheckedChange={(stockTracked) => patch({ stockTracked })} /></label>
       <div className="grid grid-cols-2 gap-3"><div><Label htmlFor="sm-stock">Copies on hand</Label><Input id="sm-stock" inputMode="numeric" value={form.stock} onChange={(e) => patch({ stock: e.target.value.replace(/\D/g, '') })} className={!(Number.isInteger(stock) && stock >= 0 && stock <= 100000) ? bad : ''} /></div>
         <div><Label htmlFor="sm-low">Warn at or below</Label><Input id="sm-low" inputMode="numeric" value={form.low} onChange={(e) => patch({ low: e.target.value.replace(/\D/g, '') })} className={!(Number.isInteger(low) && low >= 0 && low <= 1000) ? bad : ''} /></div></div>
-      <div><Label htmlFor="sm-sup">Restock from</Label>{sel('sm-sup', form.supplierId, (supplierId) => patch({ supplierId }), supplierOpts)}</div></div>) },
+      <div><Label htmlFor="sm-sup">Restock from (becomes the preferred distributor)</Label>{sel('sm-sup', form.supplierId, (supplierId) => patch({ supplierId }), supplierOpts)}</div></div>) },
     { id: 'talker', title: 'Shelf-talker', description: 'Note, cover, flags', content: (<div className="space-y-4">{errBar}
       <div><Label htmlFor="sm-note">Shelf-talker note (shown on the card; leave empty if you have not written one)</Label><Textarea id="sm-note" value={form.staffNote} maxLength={280} onChange={(e) => patch({ staffNote: e.target.value })} /></div>
       <div><Label htmlFor="sm-cover">Cover image URL (optional)</Label><Input id="sm-cover" value={form.coverImageUrl} onChange={(e) => patch({ coverImageUrl: e.target.value })} /></div>
@@ -155,14 +169,17 @@ export default function StockMatrix() {
     { field: 'priceRupees', headerName: 'Price ₹', width: 105 },
     { field: 'mrpRupees', headerName: 'MRP ₹', width: 100 },
     { field: 'genreLabel', headerName: 'Genre', width: 160 },
-    { field: 'supplierName', headerName: 'Supplier', width: 200, valueFormatter: (p) => p.value || 'Not set' },
+    { field: 'sourceText', headerName: 'Publishers / sources', minWidth: 260, flex: 1.5,
+      cellRenderer: (p: { data?: Row }) => (p.data ? <SourceBadges sources={p.data.sources} /> : null) },
+    { field: 'supplierName', headerName: 'Restock from', width: 200, valueFormatter: (p) => p.value || 'Not set' },
     { field: 'shelfStatus', headerName: 'Shelf', width: 140, valueFormatter: (p) => STATUS_LABEL[p.value as ShelfStatus] ?? '' },
     { field: 'shelfLocation', headerName: 'Location', width: 150 },
     { field: 'active', headerName: 'Active', width: 90 },
   ];
   const actions: RowAction<Row>[] = [
     { label: 'Edit book and stock', icon: Pencil, onClick: (b) => setForm(toForm(b)) },
-    { label: 'Set supplier', icon: Truck, onClick: (b) => setAssign({ book: b, supplierId: b.supplierId == null ? '' : String(b.supplierId) }) },
+    { label: 'Publishers & distributors', icon: BookCopy, onClick: (b) => setSourcesOf(b) },
+    { label: 'Set restock supplier', icon: Truck, onClick: (b) => setAssign({ book: b, supplierId: b.supplierId == null ? '' : String(b.supplierId) }) },
     ...STATUSES.map((s) => ({ label: `Mark: ${STATUS_LABEL[s]}`, onClick: (b: Row) => shelf.mutate({ id: b.id, s }), hidden: (b: Row) => b.shelfStatus === s })),
     { label: 'Delete', icon: Trash2, danger: true, onClick: (b) => setDel(b) },
   ];
@@ -174,18 +191,20 @@ export default function StockMatrix() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter books">
-          {chip('ALL', 'All')}{chip('LOW', 'Low')}{chip('OUT', 'Out of stock')}{chip('NO_SUPPLIER', 'No supplier')}
+          {chip('ALL', 'All')}{chip('LOW', 'Low')}{chip('OUT', 'Out of stock')}{chip('NO_SUPPLIER', 'No supplier')}{chip('MULTI', '2+ sources')}
         </div>
         <div className="flex flex-wrap gap-2">
+          <BulkUploadDialog title="Bulk upload publishers & distributors" columns={['isbn', 'supplier', 'distributor', 'publisher', 'lastInvoiceDate', 'rate', 'discount', 'preferred']} sampleRow={['9781847941831', 'Camp Book Distributors (demo)', '', 'Penguin Random House India', '2026-12-01', '495.38', '38', 'true']} templateName="book-sources-template.csv" onUpload={(file) => productsDeskService.bulkBookSources(file).then((r) => { refresh(); return r; })} />
           <BulkUploadDialog title="Bulk upload books" columns={['title', 'author', 'isbn13', 'genre', 'format', 'price', 'mrp', 'shelfStatus', 'shelfLocation', 'staffNote', 'featured', 'stock']} sampleRow={['Atomic Habits', 'James Clear', '9781847941831', 'SELF_HELP', 'PAPERBACK', '799', '799', 'ON_SHELF', 'Window display', '', 'false', '4']} templateName="books-template.csv" onUpload={(file) => siteService.bulkBooks(file).then((r) => { refresh(); return r; })} />
           <Button onClick={() => setForm({ ...blank })}>Add book</Button>
         </div>
       </div>
       <AdminDataGrid<Row> rowData={shown} columnDefs={cols} actions={actions} emptyMessage="No books match." height="calc(100vh - 340px)" />
       <StepperSheet open={form != null} onOpenChange={(o) => !o && setForm(null)} title={form?.id == null ? 'New book' : `Edit: ${form?.title}`} steps={steps} canSave={!!form && errs.length === 0} saving={save.isPending} onSave={() => form && runSave(form)} />
+      <BookSourcesSheet book={sourcesOf} suppliers={suppliers ?? []} onClose={() => setSourcesOf(null)} onChanged={refresh} />
       <Sheet open={assign != null} onOpenChange={(o) => !o && setAssign(null)}>
         <SheetContent className="w-full sm:max-w-md">
-          <SheetHeader><SheetTitle>Supplier for {assign?.book.title}</SheetTitle><SheetDescription>The restock hub groups this book under the supplier you pick.</SheetDescription></SheetHeader>
+          <SheetHeader><SheetTitle>Restock supplier for {assign?.book.title}</SheetTitle><SheetDescription>The restock hub orders this book from the supplier you pick; it also becomes the book’s preferred distributor.</SheetDescription></SheetHeader>
           <div className="space-y-2 py-4"><Label htmlFor="sm-assign">Restock from</Label>{assign && sel('sm-assign', assign.supplierId, (supplierId) => setAssign({ ...assign, supplierId }), supplierOpts)}</div>
           <SheetFooter><Button variant="outline" onClick={() => setAssign(null)}>Close</Button>
             <Button disabled={link.isPending} onClick={() => assign && link.mutate({ id: assign.book.id, sid: assign.supplierId ? Number(assign.supplierId) : null })}>{link.isPending ? 'Saving…' : 'Save'}</Button></SheetFooter>

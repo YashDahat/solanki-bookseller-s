@@ -61,6 +61,10 @@ public class SitePurchaseInvoiceLine {
     @Column(name = "net_value_rupees", precision = 12, scale = 2)
     private BigDecimal netValue;
 
+    /** Net purchase rate per copy as printed (INR), when the bill shows one. */
+    @Column(name = "unit_net_rate", precision = 10, scale = 2)
+    private BigDecimal unitNetRate;
+
     /** SiteBookGenre name for a brand-new book (defaults to BESTSELLERS). */
     @Column(name = "genre_code", length = 40)
     private String genreCode;

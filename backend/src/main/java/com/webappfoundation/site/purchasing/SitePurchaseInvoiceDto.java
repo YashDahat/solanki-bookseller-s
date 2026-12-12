@@ -21,6 +21,7 @@ public class SitePurchaseInvoiceDto {
     private String billNumber;
     private LocalDate billDate;
     private String distributorName;
+    private String publisherName;
     private String sourceType;
     private boolean aiExtracted;
     private SitePurchaseInvoiceStatus status;
