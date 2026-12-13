@@ -8,6 +8,7 @@ import { type RowAction } from '@/components/admin/RowActionsCell';
 import { BulkUploadDialog } from '@/components/admin/BulkUploadDialog';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import BarcodeScanner from '@/components/site/BarcodeScanner';
+import BarcodeImageButton from '@/components/site/BarcodeImageButton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -269,6 +270,7 @@ export default function InvoiceIntake() {
             </Button>
           )}
           <Button variant={scan ? 'default' : 'outline'} aria-pressed={scan} onClick={() => setScan((s) => !s)}><Camera size={18} className="mr-2" />{scan ? 'Stop scanning' : 'Scan books'}</Button>
+          <BarcodeImageButton onDetect={onScan} />
           <BulkUploadDialog title="Upload bill sheet" columns={['isbn', 'title', 'author', 'publisher', 'quantity', 'mrp', 'discount', 'rate', 'net', 'hsn', 'genre']} sampleRow={['9781847941831', 'Atomic Habits', 'James Clear', 'Random House', '5', '799', '35', '519.35', '2596.75', '4901', 'SELF_HELP']} templateName="bill-lines-template.csv" onUpload={(file) => productsDeskService.bulkInvoiceLines(file).then((r) => { refresh(); return r; })} />
         </div>
         {doc && ai && !ai.configured && (

@@ -113,11 +113,18 @@ export default function BarcodeScanner({ onDetect }: { onDetect: (code: string) 
         });
         if (cancelled) { ctl.stop(); return; }
         controls.current = ctl;
-        // Ask for continuous autofocus where the camera offers it (close-up barcodes blur otherwise).
-        try { ctl.streamVideoConstraintsApply?.({ advanced: [{ focusMode: 'continuous' }] } as FocusConstraints); } catch { /* not supported */ }
+        // Torch + continuous autofocus are best-effort. Query capabilities first and only apply what
+        // THIS camera advertises: desktop/laptop webcams don't support focusMode, and applying it blindly
+        // makes applyConstraints reject with OverconstrainedError — which the old synchronous try/catch
+        // could not catch (the call is async) and which, on macOS Chrome, blanks the live preview.
         try {
-          const caps = ctl.streamVideoCapabilitiesGet?.((t) => [t]) as TorchTrack | undefined;
+          const caps = ctl.streamVideoCapabilitiesGet?.((t) => [t]) as (TorchTrack & { focusMode?: string[] }) | undefined;
           setTorchAvailable(Boolean(caps?.torch && ctl.switchTorch));
+          if (caps?.focusMode?.includes('continuous')) {
+            void Promise.resolve(
+              ctl.streamVideoConstraintsApply?.({ advanced: [{ focusMode: 'continuous' }] } as FocusConstraints),
+            ).catch(() => { /* focus hint rejected — harmless */ });
+          }
         } catch { /* capabilities unavailable */ }
         // Device labels are only filled in after permission is granted, so list cameras now.
         try {

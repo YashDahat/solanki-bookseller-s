@@ -3,6 +3,7 @@ import { Camera, CreditCard, Minus, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import BarcodeScanner from '@/components/site/BarcodeScanner';
+import BarcodeImageButton from '@/components/site/BarcodeImageButton';
 import QrCode from '@/components/site/QrCode';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -76,12 +77,9 @@ export default function CounterSale() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [results, dq]);
 
-  const onScan = async (code: string) => {
-    const found = await stockService.lookup(code);
-    if (found.length === 1) add(found[0]);
-    else if (found.length === 0) toast.message(`ISBN ${code} is not in the catalogue. Add it under Bill intake.`);
-    else setQ(code);
-  };
+  // A scan or an uploaded-image decode drops the ISBN into the search box; the lookup effect above then adds
+  // the book when it's a single exact match, or the results list shows "No match" so the scanned code stays visible.
+  const onScan = (code: string) => setQ(code);
 
   const phoneOk = !phone || /^[6-9]\d{9}$/.test(phone);
   const items = () => lines.map((l) => ({ bookId: l.book.id, quantity: l.qty }));
@@ -128,9 +126,10 @@ export default function CounterSale() {
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <section className="space-y-3" aria-label="Find a book">
-        <div className="flex gap-2">
-          <div className="flex-1"><Label htmlFor="cs-q" className="sr-only">Title, author or ISBN</Label>
+        <div className="flex flex-wrap gap-2">
+          <div className="min-w-[12rem] flex-1"><Label htmlFor="cs-q" className="sr-only">Title, author or ISBN</Label>
             <Input id="cs-q" className="h-12" placeholder="Scan, or type title, author or ISBN" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" inputMode="search" /></div>
+          <BarcodeImageButton onDetect={onScan} className="h-12" />
           <Button variant={scan ? 'default' : 'outline'} className="h-12" onClick={() => setScan((s) => !s)} aria-pressed={scan}><Camera size={18} className="mr-2" />{scan ? 'Stop' : 'Scan'}</Button>
         </div>
         {scan && <BarcodeScanner onDetect={onScan} />}

@@ -3,6 +3,7 @@ import { Camera } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import BarcodeScanner from '@/components/site/BarcodeScanner';
+import BarcodeImageButton from '@/components/site/BarcodeImageButton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -40,6 +41,8 @@ export default function ReceiveStock() {
     },
   });
   const go = (code: string) => { if (!copiesOk) { toast.warning('Copies must be between 1 and 500'); return; } receive.mutate(code.replace(/[-\s]/g, '')); };
+  // A scan or uploaded photo drops the ISBN into the field; staff set the copies, then press Add copies.
+  const fill = (code: string) => setIsbn(code.replace(/[-\s]/g, ''));
 
   const price = Number(f.price);
   const errs: string[] = [];
@@ -62,9 +65,10 @@ export default function ReceiveStock() {
           <div className="min-w-[12rem] flex-1"><Label htmlFor="rs-isbn">ISBN</Label><Input id="rs-isbn" className="h-12" inputMode="numeric" value={isbn} onChange={(e) => setIsbn(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && isbn.trim()) go(isbn); }} /></div>
           <div className="w-28"><Label htmlFor="rs-n">Copies</Label><Input id="rs-n" className={`h-12 ${copiesOk ? '' : 'border-destructive'}`} inputMode="numeric" value={copies} onChange={(e) => setCopies(e.target.value.replace(/\D/g, ''))} /></div>
           <Button className="h-12" disabled={!isbn.trim() || !copiesOk || receive.isPending} onClick={() => go(isbn)}>Add copies</Button>
+          <BarcodeImageButton onDetect={fill} className="h-12" />
           <Button className="h-12" variant={scan ? 'default' : 'outline'} onClick={() => setScan((s) => !s)} aria-pressed={scan}><Camera size={18} className="mr-2" />{scan ? 'Stop' : 'Scan'}</Button>
         </div>
-        {scan && <BarcodeScanner onDetect={go} />}
+        {scan && <BarcodeScanner onDetect={fill} />}
       </section>
 
       {unknown && (
