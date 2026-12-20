@@ -27,7 +27,8 @@ export default function BooksNearPage() {
     <div className="page space-y-8">
       <header className="max-w-3xl"><h1 className="font-display h-hero text-primary">Bookshop near {name}</h1>
         <p className="mt-2 text-lg">Solanki Booksellers is a short ride from {name}: find us at {SHOP.address}. Open Tuesday to Sunday, closed Mondays.</p>
-        <div className="mt-4 flex flex-wrap gap-3"><Button asChild><Link to="/books">Find a book</Link></Button><Button asChild variant="outline"><Link to="/ask-anand">Ask Anand</Link></Button><Button asChild variant="outline"><a href={SHOP.maps} target="_blank" rel="noopener noreferrer">Directions</a></Button></div></header>
+        <p className="mt-2">Genuine books at honest prices, up to 30% off selected titles, and Anand ji to help you find the right one.</p>
+        <div className="mt-4 flex flex-wrap gap-3"><Button asChild><Link to="/books">Find a book</Link></Button><Button asChild variant="outline"><Link to="/ask-anand">Ask Anand ji</Link></Button><Button asChild variant="outline"><a href={SHOP.maps} target="_blank" rel="noopener noreferrer">Directions</a></Button></div></header>
       {data && data.content.length > 0 && <section aria-labelledby="fb"><h2 id="fb" className="mb-3 text-2xl font-semibold text-primary">On the shelf</h2><BookGrid books={data.content} /></section>}
     </div>
   );

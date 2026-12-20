@@ -8,7 +8,7 @@ import type { ShelfStatus, SiteBook } from '@/types/site';
 const STATUS: Record<ShelfStatus, { label: string; cls: string }> = {
   ON_SHELF: { label: 'On the shelf', cls: 'hanko--shelf' },
   CAN_SOURCE: { label: 'Can be sourced, 2–4 days', cls: 'hanko--source' },
-  OUT_OF_PRINT: { label: 'Out of print: ask Anand', cls: 'hanko--out' },
+  OUT_OF_PRINT: { label: 'Out of print: ask Anand ji', cls: 'hanko--out' },
 };
 
 export function ShelfStamp({ status, updatedAt }: { status: ShelfStatus; updatedAt?: string | null }) {
@@ -57,6 +57,12 @@ export function FavButton({ bookId }: { bookId: number }) {
   );
 }
 
+/** Percentage off MRP for one title (0 when not discounted). */
+export function percentOff(book: Pick<SiteBook, 'priceRupees' | 'mrpRupees'>) {
+  if (!book.mrpRupees || book.mrpRupees <= book.priceRupees) return 0;
+  return Math.round(((book.mrpRupees - book.priceRupees) / book.mrpRupees) * 100);
+}
+
 export function BookCard({ book }: { book: SiteBook }) {
   return (
     <Link to={`/books/${book.slug}`} className="paper-card group flex flex-col gap-3 p-3 transition-transform hover:-translate-y-0.5">
@@ -66,7 +72,7 @@ export function BookCard({ book }: { book: SiteBook }) {
         <p className="text-sm text-muted-foreground">{book.author}</p>
         {book.staffNote && <p className="border-l-2 border-[hsl(var(--vermilion))] pl-2 text-sm italic">{book.staffNote}</p>}
         <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-2">
-          <span className="font-semibold">{inr(book.priceRupees)}{book.mrpRupees > book.priceRupees && <s className="ml-1 text-xs font-normal text-muted-foreground">{inr(book.mrpRupees)}</s>}</span>
+          <span className="font-semibold">{inr(book.priceRupees)}{book.mrpRupees > book.priceRupees && <><s className="ml-1 text-xs font-normal text-muted-foreground"><span className="sr-only">MRP </span>{inr(book.mrpRupees)}</s> <span className="text-xs font-normal">{percentOff(book)}% off</span></>}</span>
           <ShelfStamp status={book.shelfStatus} />
         </div>
       </div>

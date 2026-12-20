@@ -20,7 +20,7 @@ export default function GetStartedPage() {
   const items = [
     { label: 'Find a book on the shelf', done: flag('solanki.visitedBooks'), to: '/books' },
     { label: 'Add a favourite', done: (favIds?.length ?? 0) > 0, to: '/books' },
-    { label: 'Ask Anand once', done: !!orders?.some((o) => o.workflowCode === 'reader_request'), to: '/ask-anand' },
+    { label: 'Ask Anand ji for a recommendation', done: !!orders?.some((o) => o.workflowCode === 'reader_request'), to: '/ask-anand' },
     { label: 'Place a pickup or delivery order', done: !!orders?.some((o) => o.workflowCode === 'book_order'), to: '/books' },
     { label: 'Leave feedback', done: !!orders?.some((o) => o.feedbackSubmitted), to: '/orders' },
     { label: 'Suggest an idea', done: (ideas?.length ?? 0) > 0, to: '/ideas' },

@@ -5,6 +5,18 @@ import { BookGrid } from '@/components/site/BookParts';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 
+/** Short notes on why each shelf is worth browsing; keyed by genre code. */
+const GENRE_NOTES: Record<string, string> = {
+  SELF_HELP: 'Books on confidence, communication, habits, money and work. Not sure which one fits you? Ask Anand ji.',
+  NON_FICTION: 'Real lives, real ideas: history, business, science and the world around us.',
+  LITERARY_FICTION: 'Stories that stay with you long after the last page.',
+  BESTSELLERS: 'What Pune is reading right now, in genuine editions.',
+  GRAPHIC_NOVELS_MANGA: 'Manga volumes and graphic novels. Ask Anand ji to tell you when the next volume is in.',
+  BOX_SETS: 'Complete series in one go, often a good gift.',
+  CHILDRENS: 'Books that build a reading habit early. Tell Anand ji the child’s age and he will suggest a few.',
+  MARATHI: 'Marathi books, from classics to new titles.',
+};
+
 export default function BooksPage() {
   const [sp, setSp] = useSearchParams();
   const genre = sp.get('genre') ?? '';
@@ -25,8 +37,10 @@ export default function BooksPage() {
   return (
     <div className="page space-y-6">
       <header>
-        <h1 className="font-display h-section text-primary">{picks ? 'Anand’s shelf' : 'Books on the shelf'}</h1>
-        <p className="text-muted-foreground">Search, then add to your bag. Anand confirms each book by hand before it is set aside for you.</p>
+        <h1 className="font-display h-section text-primary">{picks ? 'Anand ji’s shelf' : 'Books on the shelf'}</h1>
+        <p className="mt-1">Genuine books, sourced through publishers and trusted distributors. <strong>Up to 30% off</strong> selected titles: each book shows its own price, with the MRP struck through when it is discounted.</p>
+        {genre && GENRE_NOTES[genre] && <p className="mt-1">{GENRE_NOTES[genre]}</p>}
+        <p className="mt-1 text-muted-foreground">Search, then add to your bag. Anand ji confirms each book by hand before it is set aside for you. Not sure what to pick? <Link className="underline" to="/ask-anand?type=recommend">Ask Anand ji for a recommendation</Link>.</p>
       </header>
       <div role="search" className="flex flex-col gap-3">
         <label htmlFor="bq" className="sr-only">Search by title, author or ISBN</label>
@@ -54,8 +68,8 @@ export default function BooksPage() {
         </>
       ) : (
         <div className="paper-card max-w-xl p-6">
-          <p className="text-lg">Not on our list yet? Anand can probably find it.</p>
-          <Button asChild className="mt-3"><Link to={`/ask-anand?type=source&title=${encodeURIComponent(dq)}`}>Ask Anand to find it</Link></Button>
+          <p className="text-lg">Not on our list yet? Anand ji can try to find a genuine copy for you.</p>
+          <Button asChild className="mt-3"><Link to={`/ask-anand?type=source&title=${encodeURIComponent(dq)}`}>Ask Anand ji to find it</Link></Button>
         </div>
       )}
     </div>
