@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useMutation } from '@tanstack/react-query';
 import { useCart } from '@/cart';
@@ -19,11 +19,14 @@ import { inr } from '@/lib/format';
 
 const COINS = 'loyalty.coins';
 const DELIVERY = 'site.delivery';
+const HOLD = 'HOLD_2H';
 
 /** Book checkout: how would you like it (pickup or Pune delivery), then UPI. Uses the site's order wrapper so details are saved and validated. */
 export default function CheckoutPage() {
   const { cartItems, clearCart } = useCart();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const wantsHold = params.get('hold') === '1';
   const { data: opts } = usePickupOptions();
   const { data: shop } = useShopInfo();
   const { data: addresses } = useAddresses();
@@ -48,6 +51,14 @@ export default function CheckoutPage() {
   const today = opts?.dates.find((d) => d.date === pickupDate)?.today ?? false;
   const windows = (opts?.windows ?? []).filter((w) => !w.todayOnly || today);
   useEffect(() => { if (pickupWindow && !windows.some((w) => w.code === pickupWindow)) setPickupWindow(''); }, [windows, pickupWindow]);
+  // "Hold for 2 hours" from a book page: preselect today's 2-hour corridor hold when the stall offers it today.
+  const [holdApplied, setHoldApplied] = useState(false);
+  useEffect(() => {
+    if (!wantsHold || holdApplied || !opts) return;
+    const t = opts.dates.find((d) => d.today);
+    if (t && opts.windows.some((w) => w.code === HOLD)) { setFulfilment('PICKUP'); setPickupDate(t.date); setPickupWindow(HOLD); }
+    setHoldApplied(true);
+  }, [wantsHold, holdApplied, opts]);
 
   useEffect(() => {
     if (items.length === 0) return;
@@ -164,3 +175,4 @@ export default function CheckoutPage() {
     </div>
   );
 }
+

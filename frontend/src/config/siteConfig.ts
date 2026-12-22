@@ -1,7 +1,7 @@
 import '@/lib/motion';
 import type { SiteConfig } from '@/shell';
 
-// Footer: oxblood ledger cloth with washi text in light mode. In dark mode the cloth turns washi/off-white
+// Footer: oxblood ledger cloth with parchment (#FDFBF7) text in light mode. In dark mode the cloth turns washi/off-white
 // (--primary flips), so every footer text colour switches to the dark brown --primary-foreground to stay readable.
 const siteConfig: SiteConfig = {
   header: {
@@ -47,11 +47,12 @@ const siteConfig: SiteConfig = {
       { label: 'Books near Pune Station', href: '/books-near/pune-station' },
     ],
     socialLinks: [{ platform: 'whatsapp', url: 'https://wa.me/919422515882' }],
-    bgClass: 'ledger-cloth [&_.text-foreground]:text-[#FBF7EE] dark:[&_.text-foreground]:text-[hsl(var(--primary-foreground))] [&_.border-border]:border-white/20 [&_*]:border-white/20 dark:[&_.border-border]:border-[hsl(var(--primary-foreground)/0.25)] dark:[&_*]:border-[hsl(var(--primary-foreground)/0.25)]',
-    textClass: 'text-[#FBF7EE]/90 dark:text-[hsl(var(--primary-foreground))]',
+    bgClass: 'ledger-cloth [&_.text-foreground]:text-[#FDFBF7] dark:[&_.text-foreground]:text-[hsl(var(--primary-foreground))] [&_.border-border]:border-white/20 [&_*]:border-white/20 dark:[&_.border-border]:border-[hsl(var(--primary-foreground)/0.25)] dark:[&_*]:border-[hsl(var(--primary-foreground)/0.25)]',
+    textClass: 'text-[#FDFBF7]/90 dark:text-[hsl(var(--primary-foreground))]',
     accentClass: 'hover:text-[#C59B27] dark:hover:text-[hsl(var(--vermilion))] underline-offset-4 hover:underline',
   },
 };
 
 export default siteConfig;
 export { siteConfig };
+
