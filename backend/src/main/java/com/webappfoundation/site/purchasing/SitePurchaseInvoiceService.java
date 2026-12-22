@@ -5,14 +5,12 @@ import com.webappfoundation.exception.ResourceNotFoundException;
 import com.webappfoundation.service.AuditService;
 import com.webappfoundation.service.SpreadsheetParser;
 import com.webappfoundation.site.books.SiteBook;
-import com.webappfoundation.site.books.SiteBookDto;
 import com.webappfoundation.site.books.SiteBookFormat;
 import com.webappfoundation.site.books.SiteBookGenre;
 import com.webappfoundation.site.books.SiteBookRepository;
 import com.webappfoundation.site.books.SiteBookService;
 import com.webappfoundation.site.books.SiteBookUpsertRequest;
 import com.webappfoundation.site.books.SiteShelfStatus;
-import com.webappfoundation.site.books.SiteStockReceiveRequest;
 import com.webappfoundation.site.common.SiteValidation;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -39,9 +37,11 @@ import java.util.stream.Collectors;
 
 /**
  * Batch bill intake: a distributor bill is captured as a DRAFT (read from a photo/PDF by Gemini, or from
- * pasted/scanned text, a spreadsheet or barcode scans), verified line by line, then COMMITTED in one tap —
- * existing ISBNs get copies added through {@link SiteBookService#receive}, new ISBNs become stock-tracked books
- * with cover art and metadata filled from Google Books / Open Library. On commit every line appends or updates the
+ * pasted/scanned text, a spreadsheet or barcode scans), verified line by line, then COMMITTED in one tap.
+ * Zero-Stock Master: committing a bill seeds the master catalogue only — it never adds copies. New ISBNs become
+ * stock-tracked books at 0 copies marked "Seeded / Pending audit" (cover art and metadata from Google Books /
+ * Open Library); ISBNs already in the catalogue keep their live count. Live stock starts only when staff verify
+ * the shelf ({@link SiteBookService#verifyShelf}) or scan copies in by hand, so old bills never create phantom stock. On commit every line appends or updates the
  * ISBN's publisher/distributor directory ({@link SiteBookSourceService}). All writes audited (no PII, no keys).
  */
 @Service
@@ -236,9 +236,10 @@ public class SitePurchaseInvoiceService {
     }
 
     /**
-     * One-tap stock commit: all lines or nothing. New books missing details are enriched first. Every line then
-     * appends/updates the ISBN's publisher + distributor source (rate, discount, bill date) — never overwriting
-     * another publisher.
+     * One-tap catalogue commit (Zero-Stock Master): all lines or nothing. New books missing details are enriched
+     * first, then created at 0 copies pending a shelf audit; existing books are matched without touching stock.
+     * Every line appends/updates the ISBN's publisher + distributor source (rate, discount, bill date) — never
+     * overwriting another publisher.
      */
     @Transactional
     public SitePurchaseInvoiceDto commit(Long id) {
@@ -282,7 +283,7 @@ public class SitePurchaseInvoiceService {
         }
         if (!errors.isEmpty()) throw bad(String.join("; ", errors.stream().limit(12).toList()));
 
-        int added = 0;
+        int matched = 0;
         int created = 0;
         int copies = 0;
         int sources = 0;
@@ -291,11 +292,10 @@ public class SitePurchaseInvoiceService {
             SiteBook existing = bookRepository.findFirstByIsbn13(isbn).orElse(null);
             Long bookId;
             if (existing != null) {
-                Map<String, Object> r = bookService.receive(new SiteStockReceiveRequest(isbn, l.getQuantity()));
-                SiteBookDto b = (SiteBookDto) r.get("book");
-                bookId = b == null ? existing.getId() : b.getId();
-                l.setCommitResult("ADDED");
-                added++;
+                // Shelf count untouched: copies on a bill are not proof they are on the rack today.
+                bookId = existing.getId();
+                l.setCommitResult("MATCHED");
+                matched++;
             } else {
                 SiteBookUpsertRequest nb = new SiteBookUpsertRequest();
                 nb.setTitle(l.getTitle().trim());
@@ -305,13 +305,14 @@ public class SitePurchaseInvoiceService {
                 nb.setFormat(SiteBookFormat.PAPERBACK);
                 nb.setPriceRupees(l.getMrpRupees());
                 nb.setMrpRupees(l.getMrpRupees());
-                nb.setShelfStatus(SiteShelfStatus.ON_SHELF);
+                nb.setShelfStatus(SiteShelfStatus.CAN_SOURCE);
                 nb.setCoverImageUrl(SiteValidation.trimToNull(l.getCoverImageUrl()));
                 nb.setActive(true);
                 nb.setFeatured(false);
                 nb.setDemo(false);
                 nb.setStockTracked(true);
-                nb.setStockOnHand(l.getQuantity());
+                nb.setStockOnHand(0);
+                nb.setPendingAudit(true);
                 nb.setLowStockThreshold(SiteBook.DEFAULT_LOW_STOCK_THRESHOLD);
                 bookId = bookService.create(nb).getId();
                 l.setCommitResult("CREATED");
@@ -328,7 +329,8 @@ public class SitePurchaseInvoiceService {
         inv.setUpdatedAt(now);
         SitePurchaseInvoice saved = repository.save(inv);
         auditService.record("SITE_PURCHASE_INVOICE_COMMITTED", "SUCCESS", "SITE_PURCHASE_INVOICE", String.valueOf(id),
-                "lines=" + lines.size() + " copies=" + copies + " addedTo=" + added + " newBooks=" + created
+                "lines=" + lines.size() + " billedCopies=" + copies + " stockAdded=0 matched=" + matched
+                        + " seededPendingAudit=" + created
                         + " enrichedAtCommit=" + lookups + " sourcesRecorded=" + sources);
         return toDto(saved, lines, true);
     }
@@ -712,3 +714,4 @@ public class SitePurchaseInvoiceService {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
     }
 }
+

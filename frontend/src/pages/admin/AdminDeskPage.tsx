@@ -1,9 +1,10 @@
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ClipboardCheck, FileText, PackageX, Truck } from 'lucide-react';
+import { AlertTriangle, ClipboardCheck, FileText, PackageX, ScanLine, Truck } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import StockMatrix from '@/pages/admin/desk/StockMatrix';
 import InvoiceIntake from '@/pages/admin/desk/InvoiceIntake';
+import ShelfAudit from '@/pages/admin/desk/ShelfAudit';
 import CounterSale from '@/pages/admin/desk/CounterSale';
 import RestockHub from '@/pages/admin/desk/RestockHub';
 import Suppliers from '@/pages/admin/desk/Suppliers';
@@ -13,6 +14,7 @@ import { productsDeskService } from '@/services/productsDeskService';
 const TABS = [
   { id: 'stock', label: 'Stock matrix' },
   { id: 'intake', label: 'Bill intake' },
+  { id: 'audit', label: 'Verify shelf' },
   { id: 'sale', label: 'Counter checkout' },
   { id: 'restock', label: 'Restock' },
   { id: 'suppliers', label: 'Suppliers' },
@@ -20,7 +22,7 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
-/** The one screen for books at the stall: stock, bill intake, counter checkout, restock and the day's close. */
+/** The one screen for books at the stall: stock, bill intake, shelf audit, counter checkout, restock and the day's close. */
 export default function AdminDeskPage() {
   const [params, setParams] = useSearchParams();
   const raw = params.get('tab');
@@ -43,6 +45,7 @@ export default function AdminDeskPage() {
       </div>
       <div className="flex flex-wrap gap-2" aria-label="Live status">
         {pill('intake', FileText, 'bills to verify', s?.pendingInvoices, (s?.pendingInvoices ?? 0) > 0)}
+        {pill('audit', ScanLine, 'titles pending shelf audit', s?.pendingAudit, (s?.pendingAudit ?? 0) > 0)}
         {pill('stock', AlertTriangle, 'running low', s?.lowStock, (s?.lowStock ?? 0) > 0)}
         {pill('stock', PackageX, 'out of stock', s?.outOfStock, (s?.outOfStock ?? 0) > 0)}
         {pill('restock', ClipboardCheck, 'orders to review', s?.restockDrafts, (s?.restockDrafts ?? 0) > 0)}
@@ -54,6 +57,7 @@ export default function AdminDeskPage() {
         </TabsList>
         <TabsContent value="stock" className="pt-4"><StockMatrix /></TabsContent>
         <TabsContent value="intake" className="pt-4"><InvoiceIntake /></TabsContent>
+        <TabsContent value="audit" className="pt-4"><ShelfAudit /></TabsContent>
         <TabsContent value="sale" className="pt-4"><CounterSale /></TabsContent>
         <TabsContent value="restock" className="pt-4"><RestockHub /></TabsContent>
         <TabsContent value="suppliers" className="pt-4"><Suppliers /></TabsContent>
