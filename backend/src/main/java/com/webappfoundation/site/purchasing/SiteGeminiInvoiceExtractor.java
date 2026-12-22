@@ -26,7 +26,8 @@ import java.util.List;
 /**
  * Reads a distributor bill (photo or PDF) with the Gemini vision API and returns structured JSON:
  * image -> Gemini (JSON-schema constrained output) -> {@link SiteExtractedInvoice}. Calibrated for the
- * India Book Distributors (IBD) Pune tax-invoice layout, but tolerant of other GST / computer bills.
+ * India Book Distributors (IBD) Pune tax-invoice layout and the shorter Appa Balwant Chowk memo layout, and tolerant
+ * of other GST / computer bills.
  * Reads the distributor and publisher headers alongside each line's ISBN, title, publisher and net rate so the
  * ISBN's publisher/distributor directory can be appended on commit.
  *
@@ -47,10 +48,15 @@ public class SiteGeminiInvoiceExtractor {
             the seller's name, the invoice number ("Invoice No" / "Bill No") and date, then a table whose columns are usually:
             Sr No | ISBN | Title | Author | Publisher | Qty | Price or MRP (INR, sometimes a foreign price plus a
             conversion rate) | Disc % | Rate / Net Rate | Net Amount / Net Value.
+            Local distributors at Appa Balwant Chowk often print a shorter cash/credit memo (sometimes partly
+            handwritten): the seller name and "Memo No" / "Bill No" at the top, then Particulars (title, sometimes with
+            the author after a dash) | Qty | Rate or MRP | Less % or Disc | Amount, often with no ISBN or publisher column.
+            Read those the same way: Particulars is the title, Rate/MRP is unitMrp, Less %/Disc is discountPercent and
+            Amount is netValue.
             Extract the bill into JSON:
             - invoiceNo: the bill/invoice number exactly as printed.
             - invoiceDate: the bill date as YYYY-MM-DD (Indian bills print DD/MM/YYYY or DD-MM-YY).
-            - distributorName: the seller (distributor) name from the bill header, without the address or GSTIN.
+            - distributorName: the seller (supplier / distributor) name from the bill header, without the address or GSTIN.
             - publisherName: the publisher named in the header ONLY when the whole bill is from or for one publisher
               (for example a publisher's own invoice, or "Publisher: Penguin" printed once above the table); otherwise null.
             - lines[]: isbn13 (digits only, ISBN-13 or ISBN-10 exactly as printed, without hyphens or spaces), title, author,
@@ -257,3 +263,4 @@ public class SiteGeminiInvoiceExtractor {
         return new ResponseStatusException(HttpStatus.BAD_GATEWAY, msg);
     }
 }
+

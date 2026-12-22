@@ -1,16 +1,21 @@
-import { Link, useParams } from 'react-router-dom';
-import { MessageCircle, Share2 } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Clock, MessageCircle, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCart } from '@/cart';
-import { useBook } from '@/hooks/siteHooks';
+import { useBook, useShopInfo } from '@/hooks/siteHooks';
 import { BookGrid, FavButton, ShelfStamp, TypographicCover } from '@/components/site/BookParts';
 import { Button } from '@/components/ui/button';
-import { inr, waLink } from '@/lib/format';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { inr, SHOP, waLink } from '@/lib/format';
 
 export default function BookDetailPage() {
   const { slug } = useParams<{ slug: string }>();
   const { data: book, isLoading, isError } = useBook(slug);
   const { addItem } = useCart();
+  const { data: shop } = useShopInfo();
+  const navigate = useNavigate();
+  const [holdOpen, setHoldOpen] = useState(false);
 
   if (isLoading) return <p className="page">Loading…</p>;
   if (isError || !book) {
@@ -20,6 +25,13 @@ export default function BookDetailPage() {
     addItem({ id: `BOOK:${book.id}`, name: book.title, unitPrice: book.priceRupees, imageUrl: book.coverImageUrl ?? null, metadata: { itemType: 'BOOK', itemId: book.id } });
     toast.success('Added to your bag');
   };
+  // Corridor hold: the book goes through the normal order (pickup window "Within 2 hours"), so Anand sees it on the board.
+  const hold = () => {
+    addItem({ id: `BOOK:${book.id}`, name: book.title, unitPrice: book.priceRupees, imageUrl: book.coverImageUrl ?? null, metadata: { itemType: 'BOOK', itemId: book.id } });
+    setHoldOpen(false);
+    navigate('/checkout?hold=1');
+  };
+  const canHold = book.orderable && shop?.isOpenNow === true;
   const msg = `Hi Anand, is ${book.title} by ${book.author} on the shelf?`;
   const share = async () => {
     const text = `Look what's on the shelf at Solanki's: ${book.title} by ${book.author}`;
@@ -41,6 +53,7 @@ export default function BookDetailPage() {
           {book.shelfLocation && <p className="text-sm text-muted-foreground">Find it at: {book.shelfLocation}</p>}
           {book.staffNote && <p className="border-l-4 border-[hsl(var(--vermilion))] pl-3 italic">{book.staffNote}</p>}
           <div className="flex flex-wrap gap-3">
+            {canHold && <Button size="lg" variant="outline" onClick={() => setHoldOpen(true)}><Clock size={18} className="mr-2" aria-hidden="true" />Hold for 2 hours</Button>}
             {book.orderable ? <Button size="lg" onClick={add}>Add to bag</Button> : <Button asChild size="lg"><Link to={`/ask-anand?type=source&title=${encodeURIComponent(book.title)}&author=${encodeURIComponent(book.author)}&isbn=${book.isbn13 ?? ''}`}>Ask Anand to find it</Link></Button>}
             <Button asChild size="lg" className="btn-whatsapp"><a href={waLink(msg)} target="_blank" rel="noopener noreferrer"><MessageCircle size={18} className="mr-2" />Ask on WhatsApp</a></Button>
             <FavButton bookId={book.id} />
@@ -49,9 +62,27 @@ export default function BookDetailPage() {
           <p className="text-sm text-muted-foreground">Anand checks the shelf by hand and confirms before your books are set aside. After you collect them, a review or feedback earns coins, whatever you rate. <Link className="underline" to="/support">Need help?</Link></p>
         </div>
       </div>
+      <Dialog open={holdOpen} onOpenChange={setHoldOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Hold “{book.title}” for 2 hours</DialogTitle>
+            <DialogDescription>Anand sets the copy aside at the counter for two hours from when he confirms. Pay by UPI now, then collect it at the stall.</DialogDescription>
+          </DialogHeader>
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            <li>Pickup: {SHOP.address}</li>
+            <li>Opposite SGS Mall, beside Dorabjee’s on Moledina Road, Camp. <Link className="underline" to="/find-the-stall">How to find us</Link></li>
+            <li>You will see “Books set aside” on your order once Anand has it ready.</li>
+          </ul>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button asChild variant="outline" className="btn-whatsapp"><a href={waLink(`Hi Anand, please hold ${book.title} by ${book.author} for 2 hours.`)} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} className="mr-2" />Ask on WhatsApp instead</a></Button>
+            <Button onClick={hold}>Hold and pay</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {book.related && book.related.length > 0 && (
         <section aria-labelledby="rel"><h2 id="rel" className="font-display h-section mb-4 text-primary">More from this shelf</h2><BookGrid books={book.related} /></section>
       )}
     </div>
   );
 }
+
