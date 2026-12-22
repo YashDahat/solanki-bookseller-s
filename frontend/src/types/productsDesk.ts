@@ -135,7 +135,45 @@ export interface PurchaseInvoice {
   createdAt: string;
   committedAt?: string | null;
   lines?: InvoiceLine[] | null;
+  /** Invoice ID registry state (null when the bill has no number). */
+  registryStatus?: InvoiceRegistryStatus | null;
+  /** Set on a draft whose supplier + bill number was already added to stock: it cannot be committed. */
+  duplicateOf?: InvoiceDuplicate | null;
+  duplicateMessage?: string | null;
 }
+
+export type InvoiceRegistryStatus = 'STAGED' | 'FLAGGED' | 'PROCESSED';
+
+/** The bill already in the registry that a new scan matches on (supplier, invoice number). */
+export interface InvoiceDuplicate {
+  registryId: number;
+  /** The original intake bill (null when the number was imported from a sheet). */
+  originalInvoiceId?: number | null;
+  invoiceId: string;
+  supplierName?: string | null;
+  invoiceDate?: string | null;
+  ingestedAt?: string | null;
+  lineCount?: number | null;
+  totalAmount?: number | null;
+}
+
+export interface InvoiceRegistryEntry {
+  id: number;
+  invoiceId: string;
+  supplierId?: number | null;
+  supplierName?: string | null;
+  invoiceDate?: string | null;
+  totalAmount?: number | null;
+  lineCount?: number | null;
+  scannedAt: string;
+  processedAt?: string | null;
+  status: InvoiceRegistryStatus;
+  purchaseInvoiceId?: number | null;
+  duplicateOfId?: number | null;
+  entrySource: 'INTAKE' | 'IMPORT';
+}
+
+export interface InvoiceDuplicateCheck { duplicate: InvoiceDuplicate | null; message: string | null }
 
 /** Whether Gemini bill reading is switched on (GEMINI_API_KEY set on the server). */
 export interface InvoiceAiStatus { configured: boolean; model: string }
@@ -196,3 +234,4 @@ export interface DeskStatus {
   nextRestockRun: string;
   reviewWhatsappUrl?: string | null;
 }
+

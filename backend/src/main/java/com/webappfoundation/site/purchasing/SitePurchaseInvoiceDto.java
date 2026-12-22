@@ -34,4 +34,10 @@ public class SitePurchaseInvoiceDto {
     private Instant createdAt;
     private Instant committedAt;
     private List<SitePurchaseInvoiceLineDto> lines;
+    /** Invoice ID registry state of this bill (null when it has no bill number). */
+    private SiteInvoiceRegistryStatus registryStatus;
+    /** Set on a draft whose (supplier, bill number) was already added to stock: it cannot be committed. */
+    private SiteInvoiceDuplicateDto duplicateOf;
+    /** "Duplicate Invoice Detected: ..." text for the warning, when duplicateOf is set. */
+    private String duplicateMessage;
 }
