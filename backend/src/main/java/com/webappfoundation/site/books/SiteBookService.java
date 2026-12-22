@@ -24,13 +24,18 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-/** Books: public browse/search, admin CRUD + shelf status + stock + bulk import (all admin writes audited). */
+/**
+ * Books: public browse/search, admin CRUD + shelf status + stock + bulk import (all admin writes audited).
+ * Zero-Stock Master: titles seeded from distributor bills sit at 0 copies with pendingAudit=true until a shelf
+ * verification ({@link #verifyShelf}), a receipt scan or a manual count sets their live stock.
+ */
 @Service
 public class SiteBookService {
 
     private static final int MAX_STOCK = 100000;
     private static final int MAX_THRESHOLD = 1000;
     private static final int MAX_RECEIVE = 500;
+    private static final int MAX_VERIFY_ADD = 500;
 
     private final SiteBookRepository repository;
     private final SiteFavouriteRepository favouriteRepository;
@@ -153,6 +158,7 @@ public class SiteBookService {
     public List<SiteBookDto> lowStock() {
         return repository.findByActiveTrue().stream()
                 .filter(SiteBook::trackedStock)
+                .filter(b -> !b.awaitingAudit())
                 .filter(b -> b.stockCount() <= b.threshold())
                 .sorted(Comparator.comparingInt(SiteBook::stockCount)
                         .thenComparing(b -> b.getTitle().toLowerCase(Locale.ROOT)))
@@ -188,12 +194,76 @@ public class SiteBookService {
             b.setShelfStatus(SiteShelfStatus.ON_SHELF);
             b.setShelfUpdatedAt(now);
         }
+        boolean wasPending = b.awaitingAudit();
+        // Copies scanned in by hand are physically here: that is a shelf verification too.
+        b.setPendingAudit(false);
+        b.setShelfVerifiedAt(now);
         b.setUpdatedAt(now);
         SiteBook saved = repository.save(b);
         auditService.record("SITE_BOOK_STOCK_RECEIVED", "SUCCESS", "SITE_BOOK", String.valueOf(saved.getId()),
-                "copies=+" + copies + " stock " + before + " -> " + after);
+                "copies=+" + copies + " stock " + before + " -> " + after + (wasPending ? " auditCleared=true" : ""));
         out.put("found", true);
         out.put("book", toAdminDto(saved));
+        return out;
+    }
+
+    /**
+     * Shelf verification (Zero-Stock Master): staff scan a book on the rack (or tap it in the pending list) and
+     * either add the copies they count (+1, +2, ...) or set the exact live count. Activates live stock, clears
+     * "Seeded / Pending audit" and moves a sourceable title onto the shelf when copies are there.
+     * Returns {found:true, book, before, after, wasPending} or {found:false, isbn}.
+     */
+    @Transactional
+    public Map<String, Object> verifyShelf(SiteShelfVerifyRequest req) {
+        if (req == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Scan a book or pick one to verify");
+        Integer add = req.getAddCopies();
+        Integer set = req.getSetCount();
+        if ((add == null) == (set == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose copies to add or the exact count on the shelf");
+        }
+        if (add != null && (add < 1 || add > MAX_VERIFY_ADD)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Copies to add must be between 1 and " + MAX_VERIFY_ADD);
+        }
+        if (set != null && (set < 0 || set > MAX_STOCK)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Shelf count must be between 0 and " + MAX_STOCK);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        SiteBook b;
+        if (req.getBookId() != null) {
+            b = find(req.getBookId());
+        } else {
+            String isbn = SiteValidation.toIsbn13(req.getIsbn());
+            if (isbn == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid ISBN-10 or ISBN-13");
+            b = repository.findFirstByIsbn13(isbn).orElse(null);
+            if (b == null) {
+                out.put("found", false);
+                out.put("isbn", isbn);
+                return out;
+            }
+        }
+        boolean wasPending = b.awaitingAudit();
+        int before = b.trackedStock() ? b.stockCount() : 0;
+        int after = add != null ? Math.min(before + add, MAX_STOCK) : set;
+        Instant now = Instant.now();
+        b.setStockTracked(true);
+        b.setStockOnHand(after);
+        if (b.getLowStockThreshold() == null) b.setLowStockThreshold(SiteBook.DEFAULT_LOW_STOCK_THRESHOLD);
+        if (after > 0 && b.getShelfStatus() == SiteShelfStatus.CAN_SOURCE) {
+            b.setShelfStatus(SiteShelfStatus.ON_SHELF);
+            b.setShelfUpdatedAt(now);
+        }
+        b.setPendingAudit(false);
+        b.setShelfVerifiedAt(now);
+        b.setUpdatedAt(now);
+        SiteBook saved = repository.save(b);
+        auditService.record("SITE_BOOK_SHELF_VERIFIED", "SUCCESS", "SITE_BOOK", String.valueOf(saved.getId()),
+                (add != null ? "mode=add copies=+" + add : "mode=set") + " stock " + before + " -> " + after
+                        + " wasPending=" + wasPending);
+        out.put("found", true);
+        out.put("book", toAdminDto(saved));
+        out.put("before", before);
+        out.put("after", after);
+        out.put("wasPending", wasPending);
         return out;
     }
 
@@ -230,6 +300,13 @@ public class SiteBookService {
         auditService.record("SITE_BOOK_UPDATED", "SUCCESS", "SITE_BOOK", String.valueOf(saved.getId()),
                 "slug=" + saved.getSlug() + " status=" + saved.getShelfStatus() + " active=" + saved.isActive());
         String stockAfter = stockSummary(saved);
+        if (!Objects.equals(stockBefore, stockAfter) && saved.awaitingAudit() && req.getPendingAudit() == null) {
+            // Anand typed a count for a seeded title: that is his shelf verification.
+            saved.setPendingAudit(false);
+            saved.setShelfVerifiedAt(now);
+            saved = repository.save(saved);
+            stockAfter = stockAfter + " auditCleared=true";
+        }
         if (!Objects.equals(stockBefore, stockAfter)) {
             auditService.record("SITE_BOOK_STOCK_SET", "SUCCESS", "SITE_BOOK", String.valueOf(saved.getId()),
                     stockBefore + " -> " + stockAfter);
@@ -341,6 +418,8 @@ public class SiteBookService {
         SiteBookDto dto = baseDto(b);
         if (!"LOW".equals(dto.getAvailability())) dto.setStockOnHand(null);
         dto.setLowStockThreshold(null);
+        dto.setPendingAudit(null);
+        dto.setShelfVerifiedAt(null);
         return dto;
     }
 
@@ -380,6 +459,8 @@ public class SiteBookService {
                 .lowStockThreshold(b.threshold())
                 .availability(availability)
                 .stockLeft(low ? b.stockCount() : null)
+                .pendingAudit(b.awaitingAudit())
+                .shelfVerifiedAt(b.getShelfVerifiedAt())
                 .createdAt(b.getCreatedAt())
                 .updatedAt(b.getUpdatedAt())
                 .build();
@@ -457,6 +538,7 @@ public class SiteBookService {
         if (r.getStockTracked() != null) b.setStockTracked(r.getStockTracked());
         if (r.getStockOnHand() != null) b.setStockOnHand(r.getStockOnHand());
         if (r.getLowStockThreshold() != null) b.setLowStockThreshold(r.getLowStockThreshold());
+        if (r.getPendingAudit() != null) b.setPendingAudit(r.getPendingAudit());
         if (b.getWorkflowCode() == null) b.setWorkflowCode("book_order");
         b.setUpdatedAt(now);
     }
@@ -486,3 +568,4 @@ public class SiteBookService {
         throw new IllegalArgumentException("Unknown " + field + ": " + raw);
     }
 }
+

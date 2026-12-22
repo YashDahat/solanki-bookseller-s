@@ -113,7 +113,8 @@ export interface InvoiceLine {
   matchedStock?: number | null;
   matchedSourceCount?: number | null;
   bookId?: number | null;
-  commitResult?: 'ADDED' | 'CREATED' | null;
+  /** CREATED = new title seeded at 0 pending audit; MATCHED = already in the catalogue, count untouched; ADDED = older bills that added stock. */
+  commitResult?: 'ADDED' | 'CREATED' | 'MATCHED' | null;
 }
 
 export interface PurchaseInvoice {
@@ -190,9 +191,12 @@ export interface DeskStatus {
   trackedBooks: number;
   lowStock: number;
   outOfStock: number;
+  /** Titles seeded from bills that still need a shelf count (Zero-Stock Master). */
+  pendingAudit: number;
   pendingInvoices: number;
   restockDrafts: number;
   restockApproved: number;
   nextRestockRun: string;
   reviewWhatsappUrl?: string | null;
 }
+
