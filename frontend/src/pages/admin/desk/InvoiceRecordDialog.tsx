@@ -4,7 +4,7 @@ import { inr } from '@/lib/format';
 import { productsDeskService } from '@/services/productsDeskService';
 
 const STATUS = { DRAFT: 'Waiting to verify', COMMITTED: 'Added to stock', DISCARDED: 'Discarded' } as const;
-const RESULT = { ADDED: 'Copies added', CREATED: 'New book' } as const;
+const RESULT = { ADDED: 'Copies added', CREATED: 'New book (pending shelf audit)', MATCHED: 'Already in catalogue' } as const;
 
 /** Read-only intake record of one bill: header and every line as it went into stock. */
 export default function InvoiceRecordDialog({ invoiceId, onClose }: { invoiceId: number | null; onClose: () => void }) {
