@@ -18,6 +18,12 @@ function closeLabel(t?: string | null) {
   return `${hh}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h >= 12 ? 'PM' : 'AM'}`;
 }
 
+const PILLARS = [
+  { t: 'Genuine books', d: 'Sourced through our long-standing contacts with publishers and trusted book distributors.' },
+  { t: 'Honest prices', d: 'Up to 30% off on selected books. Each book shows its own price, with the MRP struck through when it is discounted.' },
+  { t: 'Anand ji’s guidance', d: 'Tell him what you enjoy, or what you want to get better at, and he suggests books that fit.' },
+];
+
 const REVIEWS = [
   { who: 'avani shah', when: 'Sep 2026', text: 'If you tell Mr Solanki the last book you enjoyed reading he will come up with 4-5 excellent reccos in under a minute.' },
   { who: 'A N', when: 'Nov 2026', text: 'Anand is a great guy, been buying books from him since years. Simple and sincere!' },
@@ -34,7 +40,7 @@ function WelcomeBand() {
         <div className="site-container grid gap-8 lg:grid-cols-2">
           <Reveal>
             <h2 id="welcome-h" className="font-display h-section text-primary">Pull up a stool.</h2>
-            <p className="mt-3 max-w-prose">Browse as long as you like; nobody is forcing you to sign up. Join and every book earns coins, your favourites are kept, and you can follow Anand’s picks for you.</p>
+            <p className="mt-3 max-w-prose">Browse as long as you like; nobody is forcing you to sign up. Join and every book earns coins, your favourites are kept, and Anand ji’s picks for you stay in one place.</p>
             <div className="mt-5 flex flex-wrap gap-3">
               <Button asChild><Link to="/signup">Join and earn coins</Link></Button>
               <Button asChild variant="outline"><Link to="/get-started">What you can do here</Link></Button>
@@ -46,7 +52,7 @@ function WelcomeBand() {
     );
   }
   const step =
-    next?.kind === 'READER_REQUEST' ? { t: next.stageCode === 'ANSWERED' ? 'Anand has replied: see your picks' : 'Your request is with Anand', to: `/orders/${next.orderId}` }
+    next?.kind === 'READER_REQUEST' ? { t: next.stageCode === 'ANSWERED' ? 'Anand ji has replied: see your picks' : 'Your request is with Anand ji', to: `/orders/${next.orderId}` }
     : next?.kind === 'BOOK_ORDER' ? { t: `Your order: ${next.stageLabel ?? 'in progress'}`, to: `/orders/${next.orderId}` }
     : next?.kind === 'REORDER' ? { t: 'Order the same books again', to: `/orders/${next.orderId}` } : null;
   return (
@@ -87,12 +93,12 @@ export default function HomePage() {
           <div className="grid overflow-hidden rounded-[3px] shadow-[6px_6px_0_hsl(var(--secondary))] md:grid-cols-[7fr_auto_5fr]">
             <div className="ledger-cloth flex flex-col justify-center gap-5 p-6 sm:p-10">
               <p className="text-sm uppercase tracking-widest text-[#E2C46B]">Moledina Road, Camp · <span className="font-deva normal-case tracking-normal">पुस्तक</span></p>
-              <h1 className="font-display h-hero hero-in">Tell us the last book you loved.</h1>
-              <p className="hero-in text-lg text-[#FBF7EE]/90">Anand will tell you the next four.</p>
-              <form onSubmit={ask} className="hero-in flex flex-col gap-3 sm:flex-row" aria-label="Ask Anand">
+              <h1 className="font-display h-hero hero-in">Don’t just buy a book. Find the book you need.</h1>
+              <p className="hero-in text-lg text-[#FBF7EE]/90">Tell Anand ji the last book you loved, or what you are looking for right now. He will suggest the next few.</p>
+              <form onSubmit={ask} className="hero-in flex flex-col gap-3 sm:flex-row" aria-label="Ask Anand ji">
                 <label htmlFor="loved" className="sr-only">The last book I loved was</label>
                 <Input id="loved" value={loved} onChange={(e) => setLoved(e.target.value)} maxLength={200} placeholder="The last book I loved was…" className="h-12 bg-[#FBF7EE] text-[#231F20]" />
-                <Button type="submit" className="h-12 bg-[#C59B27] text-[#231F20] hover:bg-[#d6ac37]">Ask Anand</Button>
+                <Button type="submit" className="h-12 bg-[#C59B27] text-[#231F20] hover:bg-[#d6ac37]">Ask Anand ji</Button>
               </form>
             </div>
             <div className="ledger-cloth spine px-2 pb-3 md:py-6" aria-hidden="true">
@@ -109,6 +115,7 @@ export default function HomePage() {
                   <Link key={g.code} to={`/books?genre=${g.code}`} className="rounded-full border px-3 py-2 text-sm hover:bg-accent">{g.label}</Link>
                 ))}
               </div>
+              <p className="text-sm"><strong>Genuine books. Up to 30% off</strong> selected titles. Each book shows its own price.</p>
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 {shop && <span className={`hanko ${shop.isOpenNow ? 'hanko--shelf' : 'hanko--out'}`}>{shop.isOpenNow ? `Open now · till ${closeLabel(shop.closesAt)}` : `Closed · opens ${shop.nextOpening?.day ?? 'soon'} ${closeLabel(shop.nextOpening?.time)}`}</span>}
                 <Link to="/find-the-stall" className="inline-flex items-center gap-1 underline"><MapPin size={14} /> Find the stall</Link>
@@ -121,9 +128,17 @@ export default function HomePage() {
       {/* 01 who we are */}
       <section className="section">
         <div className="site-container grid gap-8 lg:grid-cols-12">
-          <div className="lg:col-span-5"><RuledHeader num="१" eyebrow="Who we are" title="A bookstall Camp knows by heart" /></div>
+          <div className="lg:col-span-5"><RuledHeader num="१" eyebrow="Who we are" title="Authentic books. Honest prices. A personal touch." /></div>
           <Reveal className="lg:col-span-6 lg:col-start-7">
-            <p className="text-lg">A small bookstall opposite SGS Mall that Pune readers return to: Anand behind the counter, books stacked high, and a recommendation ready before you finish your sentence.</p>
+            <p className="text-lg">A small bookstall opposite SGS Mall that Pune readers keep coming back to. You don’t need a big chain store to buy a genuine book, and you don’t need to work out what to read on your own.</p>
+            <dl className="mt-5 space-y-4">
+              {PILLARS.map((p) => (
+                <div key={p.t} className="border-l-2 border-[hsl(var(--vermilion))] pl-3">
+                  <dt className="font-semibold">{p.t}</dt>
+                  <dd className="text-muted-foreground">{p.d}</dd>
+                </div>
+              ))}
+            </dl>
             <Button asChild variant="link" className="mt-3 px-0"><Link to="/our-story">Read our story <ArrowRight size={16} className="ml-1" /></Link></Button>
           </Reveal>
         </div>
@@ -133,10 +148,10 @@ export default function HomePage() {
       <section className="section pt-0">
         <div className="site-container">
           <RuledHeader num="२" eyebrow="What’s on the shelf" title="Check the shelf before you cross the road" />
-          {featured && featured.content.length > 0 ? <BookGrid books={featured.content} /> : <p className="text-muted-foreground">The shelf list is being updated. <Link className="underline" to="/ask-anand">Ask Anand</Link> what’s in.</p>}
+          {featured && featured.content.length > 0 ? <BookGrid books={featured.content} /> : <p className="text-muted-foreground">The shelf list is being updated. <Link className="underline" to="/ask-anand">Ask Anand ji</Link> what’s in.</p>}
           <div className="mt-6 flex flex-wrap gap-3">
             <Button asChild><Link to="/books">Find a book</Link></Button>
-            <Button asChild variant="outline"><Link to="/books?shelf=anands-picks">Anand’s picks</Link></Button>
+            <Button asChild variant="outline"><Link to="/books?shelf=anands-picks">Anand ji’s picks</Link></Button>
           </div>
         </div>
       </section>
@@ -144,18 +159,19 @@ export default function HomePage() {
       {/* 03 ask anand */}
       <section className="section bg-secondary">
         <div className="site-container">
-          <RuledHeader num="३" eyebrow="Ask Anand" title="Every request is read by Anand himself" />
+          <RuledHeader num="३" eyebrow="Ask Anand ji" title="Not sure what to read? Talk to Anand ji." />
+          <p className="mb-6 max-w-prose">Some readers want to build confidence or speak better at work. Others want to understand money, build better habits, or simply find a story that stays with them. Tell Anand ji what you are looking for: he reads every request himself and replies with books that fit.</p>
           <ul className="grid gap-0 divide-y border-y md:grid-cols-3 md:divide-x md:divide-y-0">
             {[
-              { t: 'Recommend my next read', d: 'Tell him what you loved. He answers with a short list.', to: '/ask-anand?type=recommend' },
-              { t: 'Find this book for me', d: 'Out of stock or out of print? He sources it for you.', to: '/ask-anand?type=source' },
+              { t: 'Recommend my next read', d: 'Tell him what you loved, or what you hope a book will help with. He answers with a short list.', to: '/ask-anand?type=recommend' },
+              { t: 'Find this book for me', d: 'Not on the shelf? He tries to source a genuine copy through his publisher and distributor contacts.', to: '/ask-anand?type=source' },
               { t: 'Tell me when it’s in', d: 'Manga volumes, box sets, new releases: you hear first.', to: '/ask-anand?type=notify' },
             ].map((c, i) => (
               <li key={c.t} className={`p-5 ${i === 1 ? 'md:translate-y-4' : ''}`}>
                 <Reveal delay={i * 80}>
                   <h3 className="text-xl font-semibold">{c.t}</h3>
                   <p className="mt-1 text-muted-foreground">{c.d}</p>
-                  <Button asChild variant="link" className="mt-2 px-0"><Link to={c.to}>Ask Anand <ArrowRight size={16} className="ml-1" /></Link></Button>
+                  <Button asChild variant="link" className="mt-2 px-0"><Link to={c.to}>Ask Anand ji <ArrowRight size={16} className="ml-1" /></Link></Button>
                 </Reveal>
               </li>
             ))}
@@ -191,7 +207,7 @@ export default function HomePage() {
             <p>{SHOP.address}</p>
             <div className="mt-4 flex flex-wrap gap-3">
               <Button asChild><Link to="/books">Order for pickup or delivery</Link></Button>
-              <Button asChild className="btn-whatsapp"><a href={waLink('Hi Anand, I have a question about a book.')} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} className="mr-2" />WhatsApp</a></Button>
+              <Button asChild className="btn-whatsapp"><a href={waLink('Hi Anand ji, I have a question about a book.')} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} className="mr-2" />WhatsApp</a></Button>
               <Button asChild variant="outline"><a href={SHOP.maps} target="_blank" rel="noopener noreferrer">Directions</a></Button>
             </div>
           </div>

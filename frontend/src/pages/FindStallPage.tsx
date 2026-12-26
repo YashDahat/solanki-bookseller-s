@@ -8,7 +8,7 @@ const STEPS = [
   { n: '१', t: 'Walk along Moledina Road', d: 'Stay on the main road in Camp. You are looking for the building called Atul Chambers.' },
   { n: '२', t: 'SGS Mall is behind you', d: 'Stand with SGS Mall at your back: the stall is opposite it.' },
   { n: '३', t: 'Dorabjee’s is beside us', d: 'Dorabjee’s is next door. If you can see it, you are in the right place.' },
-  { n: '४', t: 'Atul Chambers, shop 4', d: 'Step in. Anand is behind the counter, and the books are stacked to the ceiling.' },
+  { n: '४', t: 'Atul Chambers, shop 4', d: 'Step in. Anand ji is behind the counter and the books are stacked to the ceiling. Tell him what you are looking for.' },
 ];
 
 function Step({ n, i }: { n: string; i: number }) {
@@ -46,7 +46,7 @@ export default function FindStallPage() {
           <p><strong>Parking:</strong> two-wheeler parking is nearby; car parking in Camp is hard, so a ride or a short walk from the mall is easiest.</p>
           <div className="flex flex-wrap gap-3">
             <Button asChild><a href={SHOP.maps} target="_blank" rel="noopener noreferrer">Open in Maps</a></Button>
-            <Button asChild className="btn-whatsapp"><a href={waLink('Hi Anand, I\'m outside. Which way?')} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} className="mr-2" />I’m outside, which way?</a></Button>
+            <Button asChild className="btn-whatsapp"><a href={waLink('Hi Anand ji, I\'m outside. Which way?')} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} className="mr-2" />I’m outside, which way?</a></Button>
             <Button asChild variant="outline"><a href={SHOP.tel}>Call {SHOP.phone}</a></Button>
           </div>
           <p className="text-sm text-muted-foreground">Illustrations are drawings; photographs of the corridor will replace them.</p>

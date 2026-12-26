@@ -31,7 +31,7 @@ const blank: Form = { requestType: 'RECOMMEND', lastLoved: '', favouriteAuthors:
 function validate(f: Form): Record<string, string> {
   const e: Record<string, string> = {};
   if (f.requestType === 'RECOMMEND') {
-    if (f.lastLoved.trim().length < 2) e.lastLoved = 'Tell Anand at least one book or author you loved.';
+    if (f.lastLoved.trim().length < 2) e.lastLoved = 'Tell Anand ji at least one book or author you loved.';
     if (f.favouriteAuthors.length > 200) e.favouriteAuthors = 'Favourite authors: up to 200 characters.';
     if (f.readingFor === 'CHILD' && !(Number(f.childAge) >= 1 && Number(f.childAge) <= 17)) e.childAge = 'Child’s age must be between 1 and 17.';
   } else {
@@ -50,8 +50,8 @@ const TYPE_LABEL: Record<RequestType, string> = { RECOMMEND: 'Recommend my next 
 
 function requestStatus(r: ReaderRequest): { label: string; cls: string } {
   if (!r.open) return { label: r.stageLabel || 'Closed', cls: 'hanko--out' };
-  if (r.awaitingAnand) return { label: 'Waiting for Anand', cls: 'hanko--source' };
-  return { label: 'Anand replied · your turn', cls: 'hanko--done' };
+  if (r.awaitingAnand) return { label: 'Waiting for Anand ji', cls: 'hanko--source' };
+  return { label: 'Anand ji replied · your turn', cls: 'hanko--done' };
 }
 
 /** The reader's previous Ask Anand requests; each opens its conversation. */
@@ -61,14 +61,14 @@ function MyRequests() {
   if (!isAuthenticated) {
     return (
       <p className="paper-card p-5">
-        Sign in to see your requests and Anand’s replies.{' '}
+        Sign in to see your requests and Anand ji’s replies.{' '}
         <Link className="underline" to={`/login?redirect=${encodeURIComponent('/ask-anand?tab=mine')}`}>Sign in</Link>
       </p>
     );
   }
   if (isLoading) return <p className="text-muted-foreground">Loading your requests…</p>;
   if (!data || data.length === 0) {
-    return <p className="paper-card p-5 text-muted-foreground">You haven’t asked Anand anything yet. Use the New request tab to start.</p>;
+    return <p className="paper-card p-5 text-muted-foreground">You haven’t asked Anand ji anything yet. Use the New request tab to start.</p>;
   }
   return (
     <ul className="space-y-3" aria-label="My requests">
@@ -87,7 +87,7 @@ function MyRequests() {
               </div>
               {last && (
                 <p className="mt-2 line-clamp-2 break-words text-sm">
-                  <span className="font-semibold">{last.author === 'ANAND' ? 'Anand' : 'You'}:</span> {last.body}
+                  <span className="font-semibold">{last.author === 'ANAND' ? 'Anand ji' : 'You'}:</span> {last.body}
                 </p>
               )}
               <p className="mt-2 text-xs text-muted-foreground">
@@ -134,7 +134,7 @@ export default function AskAnandPage() {
           ? { lastLoved: f.lastLoved.trim(), favouriteAuthors: f.favouriteAuthors.trim() || undefined, genres: f.genres.join(',') || undefined, readingFor: f.readingFor, childAge: f.readingFor === 'CHILD' ? Number(f.childAge) : null, budget: f.budget || undefined, language: f.language || undefined }
           : { title: f.title.trim(), author: f.author.trim() || undefined, isbn: f.isbn.replace(/[-\s]/g, '') || undefined, edition: f.edition.trim() || undefined, copies: f.requestType === 'SOURCE' ? Number(f.copies) : 1 }),
       };
-      return withToast(siteService.placeRequest(body), 'Sent to Anand');
+      return withToast(siteService.placeRequest(body), 'Sent to Anand ji');
     },
     onSuccess: (r) => { try { localStorage.removeItem(DRAFT); } catch { /* ignore */ } navigate(`/orders/${r.order.id}`); },
   });
@@ -147,15 +147,16 @@ export default function AskAnandPage() {
   };
 
   const promise = shop && !shop.isOpenNow && shop.nextOpening
-    ? `The stall is closed right now, but requests are open. Anand replies by ${shop.replyByHour === 12 ? '12 noon' : `${shop.replyByHour} AM`} on ${shop.nextOpening.day.toLowerCase()}.`
-    : `Anand reads every request himself. Expect a reply by ${shop?.replyByHour ?? 11} AM on the next opening day (we are closed on Mondays).`;
+    ? `The stall is closed right now, but requests are open. Anand ji replies by ${shop.replyByHour === 12 ? '12 noon' : `${shop.replyByHour} AM`} on ${shop.nextOpening.day.toLowerCase()}.`
+    : `Anand ji reads every request himself. Expect a reply by ${shop?.replyByHour ?? 11} AM on the next opening day (we are closed on Mondays).`;
   const errList = Object.values(errors);
 
   return (
     <div className="page page--narrow space-y-6">
       <header>
-        <h1 className="font-display h-section text-primary">Tell me what you’ve loved, and I’ll find what you’ll love next.</h1>
-        <p className="mt-2 text-muted-foreground">{promise} Anand may ask you a question back, and you can reply in the same conversation.</p>
+        <h1 className="font-display h-section text-primary">Let’s find the right book for you.</h1>
+        <p className="mt-2 text-lg">Tell Anand ji what you’ve loved, or what you’re looking for right now: more confidence, a better handle on money, a new skill for work, or just a good story. He’ll suggest books that fit.</p>
+        <p className="mt-2 text-muted-foreground">{promise} Anand ji may ask you a question back, and you can reply in the same conversation.</p>
       </header>
 
       <Tabs value={tab} onValueChange={setTab}>
@@ -207,9 +208,9 @@ export default function AskAnandPage() {
               <div><Label htmlFor="ph">Mobile number</Label><Input id="ph" type="tel" inputMode="numeric" autoComplete="tel-national" className={bad('contactPhone')} value={f.contactPhone} maxLength={10} onChange={(e) => set('contactPhone', e.target.value.replace(/\D/g, ''))} /></div>
               <label className="flex items-center gap-2 self-end pb-2"><input type="checkbox" className="h-5 w-5" checked={f.preferWhatsapp} onChange={(e) => set('preferWhatsapp', e.target.checked)} />Reach me on WhatsApp</label>
             </div>
-            <div><Label htmlFor="no">Anything else? (optional)</Label><Textarea id="no" className={bad('notes')} value={f.notes} maxLength={500} onChange={(e) => set('notes', e.target.value)} /></div>
+            <div><Label htmlFor="no">What are you hoping to get from your next book? (optional)</Label><Textarea id="no" className={bad('notes')} value={f.notes} maxLength={500} onChange={(e) => set('notes', e.target.value)} /></div>
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" size="lg" disabled={send.isPending || (touched && errList.length > 0)}>{send.isPending ? 'Sending…' : 'Send to Anand'}</Button>
+              <Button type="submit" size="lg" disabled={send.isPending || (touched && errList.length > 0)}>{send.isPending ? 'Sending…' : 'Send to Anand ji'}</Button>
               {!isAuthenticated && <span className="text-sm text-muted-foreground">You’ll be asked to sign in first. Your answers are kept. <Link className="underline" to="/signup">Create an account</Link></span>}
             </div>
           </form>
