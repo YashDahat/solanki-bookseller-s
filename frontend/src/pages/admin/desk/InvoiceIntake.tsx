@@ -55,14 +55,16 @@ const fromInvoice = (inv: PurchaseInvoice): Draft => ({
   })),
 });
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-const STATUS_LABEL = { DRAFT: 'Waiting to verify', COMMITTED: 'Added to stock', DISCARDED: 'Discarded' } as const;
+const STATUS_LABEL = { DRAFT: 'Waiting to verify', COMMITTED: 'In catalogue', DISCARDED: 'Discarded' } as const;
 const DECIMAL = /^\d*(\.\d{0,2})?$/;
 const AI_MAX_BYTES = 10 * 1024 * 1024;
 
 /**
  * Batch bill intake: capture a distributor bill, let Gemini read it into lines (or paste text / upload a sheet / scan),
- * verify every line side by side with the bill, add it all to stock in one tap. On commit each line's publisher and
- * the bill's distributor are added to (or updated in) that ISBN's list of sources.
+ * verify every line side by side with the bill, add it all to the catalogue in one tap. Zero-Stock Master: a bill
+ * never adds copies. New titles start at 0 copies, "Seeded / Pending audit", and existing titles keep their count;
+ * live stock starts on the Verify shelf tab. On commit each line's publisher and the bill's distributor are added to
+ * (or updated in) that ISBN's list of sources.
  */
 export default function InvoiceIntake() {
   const qc = useQueryClient();
@@ -213,7 +215,7 @@ export default function InvoiceIntake() {
   const commitMsgs: string[] = [];
   commitErrs.forEach((e, i) => {
     if (lineErrs[i].isbn || lineErrs[i].qty || lineErrs[i].mrp) return;
-    if (e.isbn) commitMsgs.push(`Line ${i + 1}: an ISBN is needed to add stock.`);
+    if (e.isbn) commitMsgs.push(`Line ${i + 1}: an ISBN is needed to add it to the catalogue.`);
     if (e.title || e.author || e.mrp) commitMsgs.push(`Line ${i + 1}: a new book needs title, author and MRP.`);
   });
   const canSave = saveMsgs.length === 0;
@@ -251,7 +253,7 @@ export default function InvoiceIntake() {
     },
     onSuccess: (inv) => {
       if (!inv) { setConfirmCommit(false); refresh(); return; }
-      toast.success(`Added ${inv.totalCopies} copies from ${inv.lineCount} lines (${inv.newBooks} new books). Publishers and distributor recorded per ISBN.`);
+      toast.success(`${inv.lineCount} lines in the catalogue (${inv.newBooks} new, pending shelf audit). No stock added: verify counts on the Verify shelf tab.`);
       setConfirmCommit(false); setDraft(blankDraft()); setDoc(null);
       refresh();
       qc.invalidateQueries({ queryKey: ['admin-books'] }); qc.invalidateQueries({ queryKey: ['supplier-links'] }); qc.invalidateQueries({ queryKey: ['desk-summary'] });
@@ -332,7 +334,7 @@ export default function InvoiceIntake() {
           </div>
         </div>
         {draft.aiExtracted && (
-          <p className="rounded border bg-secondary p-3 text-sm">Read by Gemini{draft.distributorName ? ` from ${draft.distributorName}` : ''}{draft.publisherName ? ` (publisher: ${draft.publisherName})` : ''}. Check every line against the bill before adding to stock: quantities, rates and MRPs come straight from the photo.</p>
+          <p className="rounded border bg-secondary p-3 text-sm">Read by Gemini{draft.distributorName ? ` from ${draft.distributorName}` : ''}{draft.publisherName ? ` (publisher: ${draft.publisherName})` : ''}. Check every line against the bill before adding it to the catalogue: quantities, rates and MRPs come straight from the photo.</p>
         )}
         {draft.duplicate && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-500/60 bg-amber-500/10 p-3 text-sm">
@@ -376,8 +378,8 @@ export default function InvoiceIntake() {
                           {l.cover ? <img src={l.cover} alt="" className="h-14 w-10 shrink-0 rounded object-cover" /> : <span aria-hidden="true" className="h-14 w-10 shrink-0 rounded bg-muted" />}
                           <div className="min-w-0 text-sm">
                             <p className="font-medium">Line {i + 1}</p>
-                            {l.matched === true && <p className="text-[hsl(var(--evergreen))]">In catalogue: {l.matchedTitle}{l.matchedStock != null ? ` (${l.matchedStock} on hand)` : ''}. Copies get added{l.matchedSources ? `; ${l.matchedSources} publisher/distributor source${l.matchedSources === 1 ? '' : 's'} on file, this bill’s is added or updated` : ''}.</p>}
-                            {l.matched === false && <p className="text-muted-foreground">New book: will be created with these details.</p>}
+                            {l.matched === true && <p className="text-[hsl(var(--evergreen))]">In catalogue: {l.matchedTitle}{l.matchedStock != null ? ` (${l.matchedStock} on hand)` : ''}. Shelf count stays as it is{l.matchedSources ? `; ${l.matchedSources} publisher/distributor source${l.matchedSources === 1 ? '' : 's'} on file, this bill’s is added or updated` : ''}.</p>}
+                            {l.matched === false && <p className="text-muted-foreground">New book: created with these details at 0 copies, pending a shelf audit.</p>}
                             {l.matched === undefined && <p className="text-muted-foreground">Not checked yet. Save to see whether it is already in the catalogue (new books need title, author and MRP).</p>}
                           </div>
                         </div>
@@ -407,7 +409,7 @@ export default function InvoiceIntake() {
                   {netLines.length > 0 && <> · Net payable <span className="font-semibold">{inr(Math.round(netTotal))}</span></>}</p>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="outline" disabled={!canSave || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save and check matches'}</Button>
-                  <Button disabled={!canCommit || commit.isPending} onClick={() => setConfirmCommit(true)}>Add all to stock</Button>
+                  <Button disabled={!canCommit || commit.isPending} onClick={() => setConfirmCommit(true)}>Add all to catalogue</Button>
                 </div>
               </div>
             )}
@@ -427,9 +429,9 @@ export default function InvoiceIntake() {
         <div className="pt-4"><ReceiveStock /></div>
       </details>
 
-      <ConfirmDialog open={confirmCommit} onOpenChange={setConfirmCommit} title="Add this bill to stock?"
-        description={<>{totalCopies} copies across {draft.lines.length} lines go into stock now. Titles already in the catalogue get the copies added; new titles are created on the shelf with the MRP as their price, with cover art fetched for any still missing one. Each ISBN’s publisher and this bill’s distributor are added to its list of sources (the first source of a new book becomes its preferred distributor).</>}
-        confirmLabel="Add to stock" pendingLabel="Adding…" pending={commit.isPending} onConfirm={() => commit.mutate()} />
+      <ConfirmDialog open={confirmCommit} onOpenChange={setConfirmCommit} title="Add this bill to the catalogue?"
+        description={<>{draft.lines.length} lines go into the master catalogue with their ISBN, title, author, publisher, MRP, trade discount and net cost. No copies are added to stock: new titles start at 0 copies as “Seeded / Pending audit” (MRP as their price, cover art fetched where missing), and titles already in the catalogue keep their current count. The {totalCopies} billed copies go live only when you count them on the Verify shelf tab. Each ISBN’s publisher and this bill’s distributor are added to its list of sources (the first source of a new book becomes its preferred distributor).</>}
+        confirmLabel="Add to catalogue" pendingLabel="Adding…" pending={commit.isPending} onConfirm={() => commit.mutate()} />
       <DuplicateInvoiceDialog open={dupOpen && !!draft.duplicate} duplicate={draft.duplicate}
         onOpenChange={setDupOpen}
         onViewOriginal={(id) => { setDupOpen(false); setRecord(id); }}
@@ -440,7 +442,7 @@ export default function InvoiceIntake() {
         }}
         onFixNumber={() => { setDupOpen(false); document.getElementById('ii-no')?.focus(); }} />
       <InvoiceRecordDialog invoiceId={record} onClose={() => setRecord(null)} />
-      <ConfirmDialog open={discard != null} onOpenChange={() => setDiscard(null)} title="Discard this bill?" description="Nothing has been added to stock from it. You can capture it again later."
+      <ConfirmDialog open={discard != null} onOpenChange={() => setDiscard(null)} title="Discard this bill?" description="Nothing has been added to the catalogue from it. You can capture it again later."
         confirmLabel="Discard" pendingLabel="Discarding…" pending={drop.isPending} destructive onConfirm={() => discard && drop.mutate(discard.id)} />
     </div>
   );
