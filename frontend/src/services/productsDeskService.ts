@@ -1,7 +1,8 @@
 import apiClient from '@/api/client';
 import type { BulkUploadResult } from '@/types/bulkUpload';
 import type {
-  BookSource, BookSourceInput, DeskStatus, InvoiceAiStatus, InvoiceInput, PurchaseInvoice, RestockOrder, Supplier,
+  BookSource, BookSourceInput, DeskStatus, InvoiceAiStatus, InvoiceDuplicateCheck, InvoiceInput, InvoiceRegistryEntry,
+  PurchaseInvoice, RestockOrder, Supplier,
   SupplierAssignment, SupplierInput,
 } from '@/types/productsDesk';
 
@@ -52,6 +53,21 @@ export const productsDeskService = {
   discardInvoice: async (id: number) => (await apiClient.post<PurchaseInvoice>(`/api/v1/admin/purchase-invoices/${id}/discard`)).data,
   bulkInvoiceLines: (file: File) => upload('/api/v1/admin/purchase-invoices/bulk-upload', file),
 
+  /** Unique invoice ID registry: every bill number seen at intake, by supplier. */
+  invoiceRegistry: async () => (await apiClient.get<InvoiceRegistryEntry[]>('/api/v1/admin/invoice-registry')).data,
+  /** Has this supplier's bill number already been added to stock? (invoiceId: the draft's own id, excluded) */
+  checkInvoice: async (q: { billNumber: string; supplierId?: number | null; distributorName?: string | null; invoiceId?: number | null }) =>
+    (await apiClient.get<InvoiceDuplicateCheck>('/api/v1/admin/invoice-registry/check', {
+      params: {
+        billNumber: q.billNumber,
+        ...(q.supplierId ? { supplierId: q.supplierId } : {}),
+        ...(q.distributorName ? { distributorName: q.distributorName } : {}),
+        ...(q.invoiceId != null ? { invoiceId: q.invoiceId } : {}),
+      },
+    })).data,
+  /** Import bills already taken in (paper) so a repeat scan of them is blocked. */
+  bulkInvoiceRegistry: (file: File) => upload('/api/v1/admin/invoice-registry/bulk-upload', file),
+
   restockOrders: async () => (await apiClient.get<RestockOrder[]>('/api/v1/admin/restock-orders')).data,
   generateRestock: async () => (await apiClient.post<RestockOrder[]>('/api/v1/admin/restock-orders/generate')).data,
   updateRestockLines: async (id: number, lines: { lineId: number; orderQty: number }[]) =>
@@ -77,3 +93,4 @@ export const productsDeskService = {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 };
+

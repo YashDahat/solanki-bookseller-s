@@ -75,6 +75,7 @@ public class SitePurchaseInvoiceService {
     private final SiteGeminiInvoiceExtractor extractor;
     private final SiteBookMetadataLookup metadataLookup;
     private final TransactionTemplate transactionTemplate;
+    private final SiteInvoiceRegistryService registryService;
 
     public SitePurchaseInvoiceService(SitePurchaseInvoiceRepository repository,
                                       SitePurchaseInvoiceLineRepository lineRepository,
@@ -84,7 +85,8 @@ public class SitePurchaseInvoiceService {
                                       SiteBookSourceService bookSourceService,
                                       AuditService auditService, SpreadsheetParser spreadsheetParser,
                                       SiteGeminiInvoiceExtractor extractor, SiteBookMetadataLookup metadataLookup,
-                                      TransactionTemplate transactionTemplate) {
+                                      TransactionTemplate transactionTemplate,
+                                      SiteInvoiceRegistryService registryService) {
         this.repository = repository;
         this.lineRepository = lineRepository;
         this.bookRepository = bookRepository;
@@ -97,6 +99,7 @@ public class SitePurchaseInvoiceService {
         this.extractor = extractor;
         this.metadataLookup = metadataLookup;
         this.transactionTemplate = transactionTemplate;
+        this.registryService = registryService;
     }
 
     public List<SitePurchaseInvoiceDto> list() {
@@ -104,12 +107,22 @@ public class SitePurchaseInvoiceService {
         Map<Long, List<SitePurchaseInvoiceLine>> lines = all.isEmpty() ? Map.of()
                 : lineRepository.findByInvoiceIdIn(all.stream().map(SitePurchaseInvoice::getId).toList()).stream()
                 .collect(Collectors.groupingBy(SitePurchaseInvoiceLine::getInvoiceId));
-        return all.stream().map(i -> toDto(i, lines.getOrDefault(i.getId(), List.of()), false)).toList();
+        Map<Long, SiteInvoiceRegistryEntry> registry =
+                registryService.byPurchaseInvoice(all.stream().map(SitePurchaseInvoice::getId).toList());
+        return all.stream().map(i -> {
+            SitePurchaseInvoiceDto dto = toDto(i, lines.getOrDefault(i.getId(), List.of()), false);
+            SiteInvoiceRegistryEntry row = registry.get(i.getId());
+            dto.setRegistryStatus(row == null ? null : row.getStatus());
+            if (row != null && row.getStatus() == SiteInvoiceRegistryStatus.FLAGGED) {
+                registryService.duplicateOf(i).ifPresent(dto::setDuplicateOf);
+            }
+            return dto;
+        }).toList();
     }
 
     public SitePurchaseInvoiceDto get(Long id) {
         SitePurchaseInvoice inv = find(id);
-        return toDto(inv, lineRepository.findByInvoiceIdOrderByLineNoAsc(id), true);
+        return withRegistry(toDto(inv, lineRepository.findByInvoiceIdOrderByLineNoAsc(id), true), inv);
     }
 
     public long draftCount() {
@@ -220,9 +233,10 @@ public class SitePurchaseInvoiceService {
         lineRepository.deleteAll(lineRepository.findByInvoiceIdOrderByLineNoAsc(id));
         for (SitePurchaseInvoiceLine l : lines) l.setInvoiceId(id);
         List<SitePurchaseInvoiceLine> savedLines = lineRepository.saveAll(lines);
+        registryService.stage(saved, savedLines);
         auditService.record("SITE_PURCHASE_INVOICE_UPDATED", "SUCCESS", "SITE_PURCHASE_INVOICE", String.valueOf(id),
                 "lines=" + savedLines.size());
-        return toDto(saved, savedLines, true);
+        return withRegistry(toDto(saved, savedLines, true), saved);
     }
 
     @Transactional
@@ -231,8 +245,9 @@ public class SitePurchaseInvoiceService {
         inv.setStatus(SitePurchaseInvoiceStatus.DISCARDED);
         inv.setUpdatedAt(Instant.now());
         SitePurchaseInvoice saved = repository.save(inv);
+        registryService.onDiscard(saved);
         auditService.record("SITE_PURCHASE_INVOICE_DISCARDED", "SUCCESS", "SITE_PURCHASE_INVOICE", String.valueOf(id), null);
-        return toDto(saved, lineRepository.findByInvoiceIdOrderByLineNoAsc(id), true);
+        return withRegistry(toDto(saved, lineRepository.findByInvoiceIdOrderByLineNoAsc(id), true), saved);
     }
 
     /**
@@ -243,6 +258,8 @@ public class SitePurchaseInvoiceService {
     @Transactional
     public SitePurchaseInvoiceDto commit(Long id) {
         SitePurchaseInvoice inv = requireDraft(id);
+        // Duplicate ingestion blocker: a bill already added to stock (same supplier + invoice number) never commits.
+        registryService.assertNotDuplicate(inv);
         List<SitePurchaseInvoiceLine> lines = lineRepository.findByInvoiceIdOrderByLineNoAsc(id);
         if (lines.isEmpty()) throw bad("This bill has no lines to add");
         int lookups = 0;
@@ -327,10 +344,11 @@ public class SitePurchaseInvoiceService {
         inv.setCommittedAt(now);
         inv.setUpdatedAt(now);
         SitePurchaseInvoice saved = repository.save(inv);
+        registryService.markProcessed(saved, lines);
         auditService.record("SITE_PURCHASE_INVOICE_COMMITTED", "SUCCESS", "SITE_PURCHASE_INVOICE", String.valueOf(id),
                 "lines=" + lines.size() + " copies=" + copies + " addedTo=" + added + " newBooks=" + created
                         + " enrichedAtCommit=" + lookups + " sourcesRecorded=" + sources);
-        return toDto(saved, lines, true);
+        return withRegistry(toDto(saved, lines, true), saved);
     }
 
     /**
@@ -398,10 +416,11 @@ public class SitePurchaseInvoiceService {
         SitePurchaseInvoice saved = repository.save(inv);
         for (SitePurchaseInvoiceLine l : lines) l.setInvoiceId(saved.getId());
         List<SitePurchaseInvoiceLine> savedLines = lineRepository.saveAll(lines);
+        registryService.stage(saved, savedLines);
         auditService.record("SITE_PURCHASE_INVOICE_DRAFTED", "SUCCESS", "SITE_PURCHASE_INVOICE",
                 String.valueOf(saved.getId()), "source=" + saved.getSourceType() + " lines=" + savedLines.size()
                         + (aiExtracted ? " ai=true" : ""));
-        return toDto(saved, savedLines, true);
+        return withRegistry(toDto(saved, savedLines, true), saved);
     }
 
     /** Fills title/author/publisher/cover for lines whose ISBN is not in the catalogue yet. Returns lines filled. */
@@ -604,6 +623,18 @@ public class SitePurchaseInvoiceService {
                 .build();
     }
 
+    /** Adds the registry status and, for a draft that matches a bill already in stock, the original bill. */
+    private SitePurchaseInvoiceDto withRegistry(SitePurchaseInvoiceDto dto, SitePurchaseInvoice inv) {
+        Map<Long, SiteInvoiceRegistryEntry> row = registryService.byPurchaseInvoice(List.of(inv.getId()));
+        SiteInvoiceRegistryEntry e = row.get(inv.getId());
+        dto.setRegistryStatus(e == null ? null : e.getStatus());
+        registryService.duplicateOf(inv).ifPresent(d -> {
+            dto.setDuplicateOf(d);
+            dto.setDuplicateMessage(SiteInvoiceRegistryService.message(d));
+        });
+        return dto;
+    }
+
     private SitePurchaseInvoice find(Long id) {
         return repository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Bill not found: " + id));
     }
@@ -712,3 +743,4 @@ public class SitePurchaseInvoiceService {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
     }
 }
+

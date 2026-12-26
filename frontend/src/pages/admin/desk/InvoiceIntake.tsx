@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, FileText, Plus, ScanText, Sparkles, Trash2, X } from 'lucide-react';
+import { Camera, Eye, FileText, Plus, ScanText, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColDef } from 'ag-grid-community';
@@ -21,7 +21,11 @@ import { lookupIsbn } from '@/lib/bookLookup';
 import { BOOK_GENRES, prettyEnum } from '@/config/productsDesk';
 import { productsDeskService } from '@/services/productsDeskService';
 import ReceiveStock from '@/pages/admin/desk/ReceiveStock';
-import type { InvoiceInput, InvoiceSource, PurchaseInvoice } from '@/types/productsDesk';
+import InvoiceRegistry from '@/pages/admin/desk/InvoiceRegistry';
+import InvoiceRecordDialog from '@/pages/admin/desk/InvoiceRecordDialog';
+import DuplicateInvoiceDialog from '@/pages/admin/desk/DuplicateInvoiceDialog';
+import { REGISTRY_STATUS_LABEL, duplicateText } from '@/config/productsDesk';
+import type { InvoiceDuplicate, InvoiceInput, InvoiceSource, PurchaseInvoice } from '@/types/productsDesk';
 
 interface EditLine {
   key: number; isbn: string; hsn: string; title: string; author: string; publisher: string; quantity: string; mrp: string;
@@ -31,16 +35,18 @@ interface EditLine {
 interface Draft {
   id: number | null; supplierId: string; billNumber: string; billDate: string; sourceType: InvoiceSource; notes: string;
   distributorName: string; publisherName: string; aiExtracted: boolean; lines: EditLine[];
+  /** The bill already added to stock that this one matches on (supplier, invoice number): blocks the commit. */
+  duplicate: InvoiceDuplicate | null;
 }
 
 let seq = 1;
 const newLine = (p: Partial<EditLine> = {}): EditLine => ({ key: seq++, isbn: '', hsn: '', title: '', author: '', publisher: '', quantity: '1', mrp: '', disc: '', rate: '', net: '', genre: 'BESTSELLERS', cover: '', ...p });
-const blankDraft = (): Draft => ({ id: null, supplierId: '', billNumber: '', billDate: '', sourceType: 'TEXT', notes: '', distributorName: '', publisherName: '', aiExtracted: false, lines: [] });
+const blankDraft = (): Draft => ({ id: null, supplierId: '', billNumber: '', billDate: '', sourceType: 'TEXT', notes: '', distributorName: '', publisherName: '', aiExtracted: false, lines: [], duplicate: null });
 const numStr = (n?: number | null) => (n == null ? '' : String(n));
 const fromInvoice = (inv: PurchaseInvoice): Draft => ({
   id: inv.id, supplierId: inv.supplierId == null ? '' : String(inv.supplierId), billNumber: inv.billNumber ?? '', billDate: inv.billDate ?? '',
   sourceType: inv.sourceType ?? 'TEXT', notes: inv.notes ?? '', distributorName: inv.distributorName ?? '', publisherName: inv.publisherName ?? '',
-  aiExtracted: !!inv.aiExtracted,
+  aiExtracted: !!inv.aiExtracted, duplicate: inv.duplicateOf ?? null,
   lines: (inv.lines ?? []).map((l) => newLine({
     isbn: l.isbn13 ?? '', hsn: l.hsnCode ?? '', title: l.title ?? '', author: l.author ?? '', publisher: l.publisher ?? '', quantity: String(l.quantity),
     mrp: numStr(l.mrpRupees), disc: numStr(l.discountPercent), rate: numStr(l.unitNetRate), net: numStr(l.netValue),
@@ -70,6 +76,8 @@ export default function InvoiceIntake() {
   const [enriching, setEnriching] = useState(false);
   const [confirmCommit, setConfirmCommit] = useState(false);
   const [discard, setDiscard] = useState<PurchaseInvoice | null>(null);
+  const [dupOpen, setDupOpen] = useState(false);
+  const [record, setRecord] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Revoke the previous object URL whenever the preview changes or the screen unmounts.
@@ -77,6 +85,22 @@ export default function InvoiceIntake() {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['purchase-invoices'] });
     qc.invalidateQueries({ queryKey: ['desk-status'] });
+    qc.invalidateQueries({ queryKey: ['invoice-registry'] });
+  };
+  /** Shows the duplicate warning straight away when the saved / read bill matches one already in stock. */
+  const takeInvoice = (inv: PurchaseInvoice) => {
+    setDraft(fromInvoice(inv));
+    if (inv.duplicateOf) setDupOpen(true);
+  };
+  // Changing who the bill is from or its number re-opens the question: the server re-checks on blur / save / commit.
+  const setHeader = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p, duplicate: null }));
+  const checkDup = async () => {
+    if (!draft.billNumber.trim()) return;
+    const r = await productsDeskService.checkInvoice({
+      billNumber: draft.billNumber.trim(), supplierId: draft.supplierId ? Number(draft.supplierId) : null,
+      distributorName: draft.distributorName.trim() || null, invoiceId: draft.id,
+    });
+    if (r.duplicate) { setDraft((d) => ({ ...d, duplicate: r.duplicate })); setDupOpen(true); }
   };
   const setLines = (fn: (ls: EditLine[]) => EditLine[]) => setDraft((d) => ({ ...d, lines: fn(d.lines) }));
   const patchLine = (key: number, p: Partial<EditLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p, ...(p.isbn !== undefined ? { matched: undefined, matchedTitle: undefined, matchedStock: undefined, matchedSources: undefined } : {}) } : l)));
@@ -94,8 +118,9 @@ export default function InvoiceIntake() {
   const readBill = useMutation({
     mutationFn: () => productsDeskService.extractInvoice((doc as NonNullable<typeof doc>).file, draft.supplierId ? Number(draft.supplierId) : null),
     onSuccess: (inv) => {
-      setDraft(fromInvoice(inv));
+      takeInvoice(inv);
       refresh();
+      if (inv.duplicateOf) return;
       toast.success(`Gemini read ${inv.lineCount} line${inv.lineCount === 1 ? '' : 's'} (${inv.totalCopies} copies, ${inv.newBooks} new title${inv.newBooks === 1 ? '' : 's'}). Check them against the bill.`);
     },
   });
@@ -192,6 +217,7 @@ export default function InvoiceIntake() {
     if (e.title || e.author || e.mrp) commitMsgs.push(`Line ${i + 1}: a new book needs title, author and MRP.`);
   });
   const canSave = saveMsgs.length === 0;
+  if (draft.duplicate) commitMsgs.unshift(duplicateText(draft.duplicate));
   const canCommit = canSave && commitMsgs.length === 0;
   const showErrs = draft.lines.length > 0 || headerErrs.length > 0;
 
@@ -206,7 +232,10 @@ export default function InvoiceIntake() {
       discountPercent: dec(l.disc), unitNetRate: dec(l.rate), netValue: dec(l.net), genre: l.genre, coverImageUrl: l.cover.trim() || null,
     })),
   });
-  const keepMeta = (inv: PurchaseInvoice) => setDraft((d) => ({ ...fromInvoice(inv), aiExtracted: inv.aiExtracted ?? d.aiExtracted }));
+  const keepMeta = (inv: PurchaseInvoice) => {
+    setDraft((d) => ({ ...fromInvoice(inv), aiExtracted: inv.aiExtracted ?? d.aiExtracted }));
+    if (inv.duplicateOf) setDupOpen(true);
+  };
   const persist = () => (draft.id == null ? productsDeskService.createInvoice(body()) : productsDeskService.updateInvoice(draft.id, body()));
   const save = useMutation({
     mutationFn: () => withToast(persist(), 'Bill saved. Check the matches below.'),
@@ -216,21 +245,28 @@ export default function InvoiceIntake() {
     mutationFn: async () => {
       const saved = await persist();
       keepMeta(saved);
+      // The registry found this bill already in stock: stop here, the warning is open.
+      if (saved.duplicateOf) return null;
       return productsDeskService.commitInvoice(saved.id);
     },
     onSuccess: (inv) => {
+      if (!inv) { setConfirmCommit(false); refresh(); return; }
       toast.success(`Added ${inv.totalCopies} copies from ${inv.lineCount} lines (${inv.newBooks} new books). Publishers and distributor recorded per ISBN.`);
       setConfirmCommit(false); setDraft(blankDraft()); setDoc(null);
       refresh();
       qc.invalidateQueries({ queryKey: ['admin-books'] }); qc.invalidateQueries({ queryKey: ['supplier-links'] }); qc.invalidateQueries({ queryKey: ['desk-summary'] });
       qc.invalidateQueries({ queryKey: ['book-sources'] });
     },
-    onError: () => { setConfirmCommit(false); refresh(); },
+    onError: () => {
+      setConfirmCommit(false); refresh();
+      // A 409 from the duplicate blocker: reload the bill so the warning shows what it matches.
+      if (draft.id != null) void productsDeskService.invoice(draft.id).then((inv) => { if (inv.status === 'DRAFT') keepMeta(inv); });
+    },
   });
-  const open = useMutation({ mutationFn: (id: number) => productsDeskService.invoice(id), onSuccess: (inv) => { setDraft(fromInvoice(inv)); setDoc(null); } });
+  const open = useMutation({ mutationFn: (id: number) => productsDeskService.invoice(id), onSuccess: (inv) => { takeInvoice(inv); setDoc(null); } });
   const drop = useMutation({
     mutationFn: (id: number) => withToast(productsDeskService.discardInvoice(id), 'Bill discarded'),
-    onSuccess: (inv) => { setDiscard(null); if (draft.id === inv.id) setDraft(blankDraft()); refresh(); },
+    onSuccess: (inv) => { setDiscard(null); setDupOpen(false); if (draft.id === inv.id) { setDraft(blankDraft()); setDoc(null); } refresh(); },
   });
 
   const totalCopies = draft.lines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
@@ -250,9 +286,11 @@ export default function InvoiceIntake() {
     { field: 'netValueTotal', headerName: 'Net value', width: 130, valueFormatter: (p) => (p.value == null ? '' : inr(Math.round(Number(p.value)))) },
     { field: 'aiExtracted', headerName: 'Read by', width: 110, valueFormatter: (p) => (p.value ? 'Gemini' : 'Hand') },
     { field: 'status', headerName: 'Status', width: 160, valueFormatter: (p) => STATUS_LABEL[p.value as keyof typeof STATUS_LABEL] ?? '' },
+    { field: 'registryStatus', headerName: 'Registry', width: 150, valueFormatter: (p) => (p.value ? REGISTRY_STATUS_LABEL[p.value as keyof typeof REGISTRY_STATUS_LABEL] : 'No bill no.') },
   ];
   const actions: RowAction<PurchaseInvoice>[] = [
     { label: 'Open to verify', icon: FileText, onClick: (i) => open.mutate(i.id), hidden: (i) => i.status !== 'DRAFT' },
+    { label: 'View record', icon: Eye, onClick: (i) => setRecord(i.id), hidden: (i) => i.status === 'DRAFT' },
     { label: 'Discard', icon: Trash2, danger: true, onClick: (i) => setDiscard(i), hidden: (i) => i.status !== 'DRAFT' },
   ];
 
@@ -296,15 +334,22 @@ export default function InvoiceIntake() {
         {draft.aiExtracted && (
           <p className="rounded border bg-secondary p-3 text-sm">Read by Gemini{draft.distributorName ? ` from ${draft.distributorName}` : ''}{draft.publisherName ? ` (publisher: ${draft.publisherName})` : ''}. Check every line against the bill before adding to stock: quantities, rates and MRPs come straight from the photo.</p>
         )}
+        {draft.duplicate && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-500/60 bg-amber-500/10 p-3 text-sm">
+            <p className="flex items-start gap-2"><ShieldAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{duplicateText(draft.duplicate)}</span></p>
+            <Button size="sm" variant="outline" onClick={() => setDupOpen(true)}>Review duplicate</Button>
+          </div>
+        )}
         {showErrs && (saveMsgs.length > 0 || commitMsgs.length > 0) && (
           <div role="alert" className="rounded border border-destructive bg-destructive/10 p-3 text-sm text-destructive"><ul className="list-disc pl-5">{[...saveMsgs, ...commitMsgs].slice(0, 10).map((m) => <li key={m}>{m}</li>)}</ul></div>
         )}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div><Label htmlFor="ii-sup">Supplier</Label><select id="ii-sup" className="h-10 w-full rounded-md border bg-background px-2" value={draft.supplierId} onChange={(e) => setDraft({ ...draft, supplierId: e.target.value })}>
+          <div><Label htmlFor="ii-sup">Supplier</Label><select id="ii-sup" className="h-10 w-full rounded-md border bg-background px-2" value={draft.supplierId} onChange={(e) => setHeader({ supplierId: e.target.value })} onBlur={() => void checkDup()}>
             <option value="">Not set</option>{(suppliers ?? []).map((s) => <option key={s.id} value={s.id}>{s.supplierName}</option>)}</select></div>
-          <div><Label htmlFor="ii-dist">Distributor (as printed)</Label><Input id="ii-dist" maxLength={120} value={draft.distributorName} onChange={(e) => setDraft({ ...draft, distributorName: e.target.value })} /></div>
+          <div><Label htmlFor="ii-dist">Distributor (as printed)</Label><Input id="ii-dist" maxLength={120} value={draft.distributorName} onChange={(e) => setHeader({ distributorName: e.target.value })} onBlur={() => void checkDup()} /></div>
           <div><Label htmlFor="ii-pub">Publisher in bill header (optional)</Label><Input id="ii-pub" maxLength={120} placeholder="Used for lines with no publisher" value={draft.publisherName} onChange={(e) => setDraft({ ...draft, publisherName: e.target.value })} /></div>
-          <div><Label htmlFor="ii-no">Invoice / bill number</Label><Input id="ii-no" value={draft.billNumber} maxLength={40} onChange={(e) => setDraft({ ...draft, billNumber: e.target.value })} /></div>
+          <div><Label htmlFor="ii-no">Invoice / bill number</Label><Input id="ii-no" value={draft.billNumber} maxLength={40} aria-describedby="ii-no-hint" onChange={(e) => setHeader({ billNumber: e.target.value })} onBlur={() => void checkDup()} className={draft.duplicate ? bad : ''} />
+            <p id="ii-no-hint" className="mt-1 text-xs text-muted-foreground">Checked against every bill already added to stock from this supplier.</p></div>
           <div><Label htmlFor="ii-date">Bill date</Label><Input id="ii-date" type="date" max={today()} value={draft.billDate} onChange={(e) => setDraft({ ...draft, billDate: e.target.value })} className={draft.billDate > today() ? bad : ''} /></div>
           <div><Label htmlFor="ii-notes">Notes</Label><Input id="ii-notes" value={draft.notes} maxLength={280} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} /></div>
         </div>
@@ -375,6 +420,8 @@ export default function InvoiceIntake() {
         <AdminDataGrid<PurchaseInvoice> rowData={invoices ?? []} columnDefs={cols} actions={actions} emptyMessage="No bills taken in yet." height="360px" />
       </section>
 
+      <InvoiceRegistry onViewBill={setRecord} />
+
       <details className="rounded border bg-card p-4">
         <summary className="cursor-pointer font-semibold">Receive one book at a time (scan and add copies)</summary>
         <div className="pt-4"><ReceiveStock /></div>
@@ -383,8 +430,19 @@ export default function InvoiceIntake() {
       <ConfirmDialog open={confirmCommit} onOpenChange={setConfirmCommit} title="Add this bill to stock?"
         description={<>{totalCopies} copies across {draft.lines.length} lines go into stock now. Titles already in the catalogue get the copies added; new titles are created on the shelf with the MRP as their price, with cover art fetched for any still missing one. Each ISBN’s publisher and this bill’s distributor are added to its list of sources (the first source of a new book becomes its preferred distributor).</>}
         confirmLabel="Add to stock" pendingLabel="Adding…" pending={commit.isPending} onConfirm={() => commit.mutate()} />
+      <DuplicateInvoiceDialog open={dupOpen && !!draft.duplicate} duplicate={draft.duplicate}
+        onOpenChange={setDupOpen}
+        onViewOriginal={(id) => { setDupOpen(false); setRecord(id); }}
+        dismissing={drop.isPending}
+        onDismiss={() => {
+          if (draft.id != null) drop.mutate(draft.id);
+          else { setDupOpen(false); setDraft(blankDraft()); setDoc(null); }
+        }}
+        onFixNumber={() => { setDupOpen(false); document.getElementById('ii-no')?.focus(); }} />
+      <InvoiceRecordDialog invoiceId={record} onClose={() => setRecord(null)} />
       <ConfirmDialog open={discard != null} onOpenChange={() => setDiscard(null)} title="Discard this bill?" description="Nothing has been added to stock from it. You can capture it again later."
         confirmLabel="Discard" pendingLabel="Discarding…" pending={drop.isPending} destructive onConfirm={() => discard && drop.mutate(discard.id)} />
     </div>
   );
 }
+
