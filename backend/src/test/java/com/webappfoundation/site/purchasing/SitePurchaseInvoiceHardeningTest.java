@@ -21,12 +21,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Adversarial tests for the distributor-bill intake desk (the "upload a bill → add stock" flow), driving
+ * Adversarial tests for the distributor-bill intake desk (the "upload a bill → seed the catalogue" flow, which never adds stock), driving
  * the real scenarios: a back-dated (previous-month) bill, a future-dated bill, bad quantities, a bill with
  * no usable ISBN, re-committing a bill that was already posted, and — the sharp one — uploading LAST
  * MONTH'S bill a second time.
  *
- * <p>Books are pre-created in the catalogue so {@code commit} takes the "add to existing book" branch and
+ * <p>Books are pre-created in the catalogue so {@code commit} takes the "match existing book" branch and
  * never reaches the network metadata lookup. Valid ISBN-13 9780306406157 is used throughout.
  */
 @SpringBootTest
@@ -111,40 +111,34 @@ class SitePurchaseInvoiceHardeningTest {
         assertThatThrownBy(() -> service.commit(draft.getId()))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("already committed");
-        assertThat(stockOf(book)).isEqualTo(15); // committed exactly once: 10 + 5
+        assertThat(stockOf(book)).isEqualTo(10); // bills never add copies
     }
 
     @Test
-    void committingABillAddsCopiesToTheExistingBook() {
+    void committingABillLeavesTheExistingBooksStockUnchanged() {
         SiteBook book = catalogueBook("add", ISBN, 10);
         SitePurchaseInvoiceDto draft = service.create(USER, billFor(ISBN, 7, "INV-ADD"));
         service.commit(draft.getId());
-        assertThat(stockOf(book)).isEqualTo(17);
+        assertThat(stockOf(book)).isEqualTo(10); // only a shelf count or a manual scan changes stock
     }
 
     /**
-     * THE KEY REAL-WORLD BREAK: re-uploading last month's bill (same bill number, same lines) a second
-     * time. There is no idempotency/dedup on the bill number, so the stock is added AGAIN — the shop's
-     * count silently doubles for those titles.
-     *
-     * <p>This asserts the CURRENT (vulnerable) behaviour so the test is green on today's code and will
-     * FAIL the day a duplicate-bill guard is added — at which point flip the expectation to {@code 15}.
+     * Re-uploading last month's bill (same bill number, same lines): the second copy may be drafted, but the
+     * duplicate guard refuses to commit it, and the shelf count never moves.
      */
     @Test
-    void reUploadingTheSameBillTwiceDoubleCountsStock() {
+    void committingTheSameBillTwiceIsRejectedAsADuplicate() {
         SiteBook book = catalogueBook("dup-bill", ISBN, 10);
 
         SitePurchaseInvoiceDto first = service.create(USER, billFor(ISBN, 5, "IBD-2024-0917"));
         service.commit(first.getId());
-        assertThat(stockOf(book)).isEqualTo(15);
 
         // Same bill number, same line — e.g. the clerk isn't sure if last month's bill was entered.
         SitePurchaseInvoiceDto second = service.create(USER, billFor(ISBN, 5, "IBD-2024-0917"));
-        service.commit(second.getId());
-
-        assertThat(stockOf(book))
-                .as("no dedup on bill number: the same bill posts stock twice")
-                .isEqualTo(20);
+        assertThatThrownBy(() -> service.commit(second.getId()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Duplicate Invoice Detected");
+        assertThat(stockOf(book)).isEqualTo(10);
     }
 
     // ── Helpers ──

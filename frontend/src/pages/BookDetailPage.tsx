@@ -31,7 +31,8 @@ export default function BookDetailPage() {
     setHoldOpen(false);
     navigate('/checkout?hold=1');
   };
-  const canHold = book.orderable && shop?.isOpenNow === true;
+  // Only a copy that is on the shelf can be held today; sourced titles take 2–4 days.
+  const canHold = book.orderable && book.shelfStatus === 'ON_SHELF' && shop?.isOpenNow === true;
   const msg = `Hi Anand ji, is ${book.title} by ${book.author} on the shelf?`;
   const share = async () => {
     const text = `Look what's on the shelf at Solanki's: ${book.title} by ${book.author}`;
