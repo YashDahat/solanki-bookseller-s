@@ -8,6 +8,10 @@ declare module '@/types/site' {
     lowStockThreshold?: number | null;
     availability?: 'IN_STOCK' | 'LOW' | 'OUT' | 'UNTRACKED';
     stockLeft?: number | null;
+    /** Admin only: seeded from a distributor bill, shelf count not verified yet (Zero-Stock Master). */
+    pendingAudit?: boolean | null;
+    /** Admin only: when the live shelf count was last confirmed. */
+    shelfVerifiedAt?: string | null;
   }
   interface ShopSettings {
     upiId?: string | null;
@@ -51,3 +55,10 @@ export interface SalesSummary {
 }
 
 export type ReceiveResult = { found: true; book: SiteBook } | { found: false; isbn: string };
+
+/** Shelf verification: pick by bookId or a scanned isbn, then add copies (+N) or set the exact live count. */
+export interface ShelfVerifyInput { bookId?: number; isbn?: string; addCopies?: number; setCount?: number }
+
+export type ShelfVerifyResult =
+  | { found: true; book: SiteBook; before: number; after: number; wasPending: boolean }
+  | { found: false; isbn: string };

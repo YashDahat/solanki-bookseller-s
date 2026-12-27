@@ -25,7 +25,7 @@ import '@/types/siteStock';
 
 type Body = UpsertBook & { stockTracked: boolean; stockOnHand: number; lowStockThreshold: number };
 type Row = SiteBook & { supplierId: number | null; supplierName: string; sources: BookSource[]; sourceText: string };
-type Filter = 'ALL' | 'LOW' | 'OUT' | 'NO_SUPPLIER' | 'MULTI';
+type Filter = 'ALL' | 'PENDING' | 'LOW' | 'OUT' | 'NO_SUPPLIER' | 'MULTI';
 
 const STATUSES: ShelfStatus[] = ['ON_SHELF', 'CAN_SOURCE', 'OUT_OF_PRINT'];
 const STATUS_LABEL: Record<ShelfStatus, string> = { ON_SHELF: 'On the shelf', CAN_SOURCE: 'Can be sourced', OUT_OF_PRINT: 'Out of print' };
@@ -83,7 +83,8 @@ export default function StockMatrix() {
       };
     });
   }, [books, suppliers, links, allSources]);
-  const match = (r: Row, f: Filter) => (f === 'LOW' ? r.availability === 'LOW' : f === 'OUT' ? r.availability === 'OUT'
+  const match = (r: Row, f: Filter) => (f === 'PENDING' ? !!r.pendingAudit : f === 'LOW' ? r.availability === 'LOW' && !r.pendingAudit
+    : f === 'OUT' ? r.availability === 'OUT' && !r.pendingAudit
     : f === 'NO_SUPPLIER' ? r.supplierId == null : f === 'MULTI' ? r.sources.length > 1 : true);
   const shown = rows.filter((r) => match(r, filter));
   const count = (f: Filter) => rows.filter((r) => match(r, f)).length;
@@ -164,8 +165,12 @@ export default function StockMatrix() {
     { field: 'author', headerName: 'Author', flex: 1.2, minWidth: 140 },
     { field: 'isbn13', headerName: 'ISBN', width: 150 },
     { field: 'stockOnHand', headerName: 'On hand', width: 105, valueFormatter: (p) => (p.data?.stockTracked ? String(p.value ?? 0) : '—') },
-    { field: 'availability', headerName: 'Stock', width: 130, valueFormatter: (p) => AVAIL_LABEL[(p.value as keyof typeof AVAIL_LABEL) ?? 'UNTRACKED'] ?? '',
-      cellClassRules: { 'text-destructive font-semibold': (p) => p.value === 'OUT', 'text-amber-700 dark:text-amber-400 font-semibold': (p) => p.value === 'LOW' } },
+    { field: 'availability', headerName: 'Stock', width: 190,
+      valueFormatter: (p) => (p.data?.pendingAudit ? 'Seeded / Pending audit' : AVAIL_LABEL[(p.value as keyof typeof AVAIL_LABEL) ?? 'UNTRACKED'] ?? ''),
+      cellClassRules: {
+        'text-destructive font-semibold': (p) => p.value === 'OUT' && !p.data?.pendingAudit,
+        'text-amber-700 dark:text-amber-400 font-semibold': (p) => p.value === 'LOW' || !!p.data?.pendingAudit,
+      } },
     { field: 'priceRupees', headerName: 'Price ₹', width: 105 },
     { field: 'mrpRupees', headerName: 'MRP ₹', width: 100 },
     { field: 'genreLabel', headerName: 'Genre', width: 160 },
@@ -191,7 +196,7 @@ export default function StockMatrix() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter books">
-          {chip('ALL', 'All')}{chip('LOW', 'Low')}{chip('OUT', 'Out of stock')}{chip('NO_SUPPLIER', 'No supplier')}{chip('MULTI', '2+ sources')}
+          {chip('ALL', 'All')}{chip('PENDING', 'Pending audit')}{chip('LOW', 'Low')}{chip('OUT', 'Out of stock')}{chip('NO_SUPPLIER', 'No supplier')}{chip('MULTI', '2+ sources')}
         </div>
         <div className="flex flex-wrap gap-2">
           <BulkUploadDialog title="Bulk upload publishers & distributors" columns={['isbn', 'supplier', 'distributor', 'publisher', 'lastInvoiceDate', 'rate', 'discount', 'preferred']} sampleRow={['9781847941831', 'Camp Book Distributors (demo)', '', 'Penguin Random House India', '2026-12-01', '495.38', '38', 'true']} templateName="book-sources-template.csv" onUpload={(file) => productsDeskService.bulkBookSources(file).then((r) => { refresh(); return r; })} />
@@ -214,3 +219,4 @@ export default function StockMatrix() {
     </div>
   );
 }
+

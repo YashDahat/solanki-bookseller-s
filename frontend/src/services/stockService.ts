@@ -1,10 +1,14 @@
 import apiClient from '@/api/client';
 import type { SiteBook } from '@/types/site';
-import type { CounterRazorpayOrder, CounterSale, CounterSaleInput, ReceiveResult, SalesSummary } from '@/types/siteStock';
+import type {
+  CounterRazorpayOrder, CounterSale, CounterSaleInput, ReceiveResult, SalesSummary, ShelfVerifyInput, ShelfVerifyResult,
+} from '@/types/siteStock';
 
 export const stockService = {
   lookup: async (q: string) => (await apiClient.get<SiteBook[]>('/api/v1/admin/books/lookup', { params: { q } })).data,
   receive: async (isbn: string, copies: number) => (await apiClient.post<ReceiveResult>('/api/v1/admin/books/stock/receive', { isbn, copies })).data,
+  /** Zero-Stock Master shelf sweep: confirm the live count for a scanned or tapped book. */
+  verifyShelf: async (body: ShelfVerifyInput) => (await apiClient.post<ShelfVerifyResult>('/api/v1/admin/books/shelf-verify', body)).data,
   lowStock: async () => (await apiClient.get<SiteBook[]>('/api/v1/admin/books/low-stock')).data,
   createSale: async (body: CounterSaleInput) => (await apiClient.post<CounterSale>('/api/v1/admin/counter-sales', body)).data,
   /** Opens a Razorpay order for the cart; the server prices it, the sale is recorded only after verification. */

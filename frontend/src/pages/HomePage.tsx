@@ -94,10 +94,10 @@ export default function HomePage() {
             <div className="ledger-cloth flex flex-col justify-center gap-5 p-6 sm:p-10">
               <p className="text-sm uppercase tracking-widest text-[#E2C46B]">Moledina Road, Camp · <span className="font-deva normal-case tracking-normal">पुस्तक</span></p>
               <h1 className="font-display h-hero hero-in">Don’t just buy a book. Find the book you need.</h1>
-              <p className="hero-in text-lg text-[#FBF7EE]/90">Tell Anand ji the last book you loved, or what you are looking for right now. He will suggest the next few.</p>
+              <p className="hero-in text-lg text-[#FDFBF7]/90">Tell Anand ji the last book you loved, or what you are looking for right now. He will suggest the next few.</p>
               <form onSubmit={ask} className="hero-in flex flex-col gap-3 sm:flex-row" aria-label="Ask Anand ji">
                 <label htmlFor="loved" className="sr-only">The last book I loved was</label>
-                <Input id="loved" value={loved} onChange={(e) => setLoved(e.target.value)} maxLength={200} placeholder="The last book I loved was…" className="h-12 bg-[#FBF7EE] text-[#231F20]" />
+                <Input id="loved" value={loved} onChange={(e) => setLoved(e.target.value)} maxLength={200} placeholder="The last book I loved was…" className="h-12 bg-[#FDFBF7] text-[#231F20]" />
                 <Button type="submit" className="h-12 bg-[#C59B27] text-[#231F20] hover:bg-[#d6ac37]">Ask Anand ji</Button>
               </form>
             </div>
@@ -224,3 +224,4 @@ export default function HomePage() {
     </>
   );
 }
+

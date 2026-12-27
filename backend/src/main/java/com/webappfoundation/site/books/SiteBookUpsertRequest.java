@@ -27,4 +27,6 @@ public class SiteBookUpsertRequest {
     private Boolean stockTracked;
     private Integer stockOnHand;
     private Integer lowStockThreshold;
+    /** Server-side only (bill seeding); null = unchanged. */
+    private Boolean pendingAudit;
 }

@@ -13,6 +13,7 @@ import java.util.List;
  * Public + admin shape of a book. {@code related} is only set on the detail endpoint.
  * Stock: admin responses always carry stockOnHand + lowStockThreshold; public responses carry stockOnHand
  * only when availability is LOW (lowStockThreshold null). stockLeft is set only when availability is LOW.
+ * pendingAudit / shelfVerifiedAt are admin-only (null, so omitted, on public responses).
  */
 @Data
 @Builder
@@ -46,6 +47,12 @@ public class SiteBookDto {
     /** IN_STOCK | LOW | OUT | UNTRACKED */
     private String availability;
     private Integer stockLeft;
+    /** Admin only: seeded from a bill, shelf count not verified yet. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean pendingAudit;
+    /** Admin only: last shelf verification. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Instant shelfVerifiedAt;
     private Instant createdAt;
     private Instant updatedAt;
     @JsonInclude(JsonInclude.Include.NON_NULL)

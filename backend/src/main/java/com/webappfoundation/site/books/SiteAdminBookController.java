@@ -49,6 +49,12 @@ public class SiteAdminBookController {
         return service.receive(request);
     }
 
+    /** Zero-Stock Master shelf sweep: confirm a live shelf count for a scanned/tapped book. */
+    @PostMapping("/shelf-verify")
+    public Map<String, Object> verifyShelf(@RequestBody SiteShelfVerifyRequest request) {
+        return service.verifyShelf(request);
+    }
+
     @GetMapping("/{id:\\d+}")
     public SiteBookDto get(@PathVariable Long id) {
         return service.adminGet(id);

@@ -101,6 +101,17 @@ public class SiteBook {
     @Column(name = "low_stock_threshold")
     private Integer lowStockThreshold;
 
+    /**
+     * Zero-Stock Master: true while a title seeded from a distributor bill has not been counted on the shelf yet
+     * ("Seeded / Pending audit"). Its stock stays 0 until a shelf verification sets a live count. Null = false.
+     */
+    @Column(name = "pending_audit")
+    private Boolean pendingAudit;
+
+    /** When staff last confirmed this title's live shelf count (shelf sweep, receipt scan or a manual count). */
+    @Column(name = "shelf_verified_at")
+    private Instant shelfVerifiedAt;
+
     @Column(name = "created_at")
     private Instant createdAt;
 
@@ -119,7 +130,12 @@ public class SiteBook {
         return lowStockThreshold == null ? DEFAULT_LOW_STOCK_THRESHOLD : lowStockThreshold;
     }
 
-    /** IN_STOCK | LOW | OUT | UNTRACKED. */
+    /** Seeded from a bill and not counted on the shelf yet: never sold, never restocked, never counted as out. */
+    public boolean awaitingAudit() {
+        return Boolean.TRUE.equals(pendingAudit);
+    }
+
+    /** IN_STOCK | LOW | OUT | UNTRACKED. A title pending audit is OUT for buyers (zero phantom stock). */
     public String availability() {
         if (!trackedStock()) return "UNTRACKED";
         int s = stockCount();

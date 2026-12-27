@@ -30,13 +30,16 @@ public class SiteAdminProductsDeskController {
     public Map<String, Object> status() {
         List<SiteBook> active = bookRepository.findByActiveTrue();
         long tracked = active.stream().filter(SiteBook::trackedStock).count();
-        long out = active.stream().filter(b -> "OUT".equals(b.availability())).count();
-        long low = active.stream().filter(b -> "LOW".equals(b.availability())).count();
+        long pendingAudit = active.stream().filter(SiteBook::awaitingAudit).count();
+        // Seeded titles waiting for a shelf count are not real shortages, so they are counted separately.
+        long out = active.stream().filter(b -> !b.awaitingAudit() && "OUT".equals(b.availability())).count();
+        long low = active.stream().filter(b -> !b.awaitingAudit() && "LOW".equals(b.availability())).count();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("activeBooks", active.size());
         m.put("trackedBooks", tracked);
         m.put("lowStock", low);
         m.put("outOfStock", out);
+        m.put("pendingAudit", pendingAudit);
         m.put("pendingInvoices", invoiceService.draftCount());
         m.put("restockDrafts", restockService.count(SiteRestockOrderStatus.DRAFT));
         m.put("restockApproved", restockService.count(SiteRestockOrderStatus.APPROVED));

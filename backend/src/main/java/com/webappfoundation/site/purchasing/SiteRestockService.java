@@ -129,7 +129,8 @@ public class SiteRestockService {
 
         Map<Long, List<SiteRestockOrderLine>> bySupplier = new LinkedHashMap<>();
         for (SiteBook b : bookRepository.findByActiveTrue()) {
-            if (!b.trackedStock() || alreadyOrdered.contains(b.getId())) continue;
+            // Titles seeded from old bills and not yet counted on the shelf are not real shortages: skip them.
+            if (!b.trackedStock() || b.awaitingAudit() || alreadyOrdered.contains(b.getId())) continue;
             int onHand = Math.max(b.stockCount(), 0);
             int soldQty = sold.getOrDefault(b.getId(), 0);
             int qty = suggest(onHand, soldQty, b.threshold());
@@ -524,3 +525,4 @@ public class SiteRestockService {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
     }
 }
+
